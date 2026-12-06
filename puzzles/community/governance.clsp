@@ -20,6 +20,8 @@
 ;;   5 execute   anyone   ARG1=ENTRIES, entry = (MESSAGE PROOF): emit pre-authorized messages
 ;;   6 slots     delegate ARG1=ENTRIES, entry = (ID FLOOR CEIL EXPIRY PK PROOF), ARG2=DELEGATE_SIGNED (the signature is over ENTRIES)
 ;;   7 freeze    freezer  ARG1=ENTRIES, entry = (ID OLD_EXPIRY)
+;;   8 raise     quorum+  ARG1=SIGNERS: exactly THRESHOLD+1 keys raise the threshold by one, immediately, and cancel any
+;;                         pending rekey (the prefarm's 'lock level increase'; a precaution when compromise is suspected)
 ;; PROOF = list of (SIDE SIBLING), leaf to root; SIDE 1 means the sibling is on the left.
 ;; Leaf hash = sha256(1, leaf), node hash = sha256(2, left, right). Message leaves are the message itself;
 ;; slot leaves are the tree hash of ("slot" ID FLOOR CEIL EXPIRY).
@@ -168,6 +170,14 @@
             (freeze-msgs ENTRIES))))
       (x)))
 
+  ;; 8: immediate threshold raise. Needs THRESHOLD+1 signers and cannot exceed the number of keys.
+  (defun raise (SELF GCFG PKS THRESHOLD STATE SIGNERS)
+    (if (all (not (> (+ THRESHOLD 1) (count PKS))) (authorized PKS (+ THRESHOLD 1) SIGNERS))
+      (c (list 73 1)
+        (c (successor SELF GCFG PKS (+ THRESHOLD 1) (with-pending STATE ()))
+          (signatures SIGNERS (th (list "gov/raise" (+ THRESHOLD 1))))))
+      (x)))
+
   (if (= ACTION 0)
     (approve SELF GCFG PKS THRESHOLD STATE ARG1 ARG2)
     (if (= ACTION 1)
@@ -184,4 +194,6 @@
                 (slots SELF GCFG PKS THRESHOLD STATE ARG1)
                 (if (= ACTION 7)
                   (freeze SELF GCFG PKS THRESHOLD STATE ARG1)
-                  (x))))))))))
+                  (if (= ACTION 8)
+                    (raise SELF GCFG PKS THRESHOLD STATE ARG1)
+                    (x)))))))))))

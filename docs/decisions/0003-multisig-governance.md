@@ -45,7 +45,8 @@ hash are part of the community identity (inside every ticket and account CONFIG)
 - Key sets are an explicit list, not a Merkle root of key combinations. Fine for small n; a Merkle tree
   of combinations scales better and hides keys until used.
 - Heights (blocks) instead of seconds, so SpendSim can test timelocks.
-- No "slow rekey" with fewer keys and no immediate lock-level increase yet. Clawback needs THRESHOLD keys.
+- No "slow rekey" with fewer keys. The immediate lock-level increase IS implemented (action 8, `tests/consensus/test_governance_raise.py`): THRESHOLD+1 signers raise
+  the threshold by one at once and cancel any pending rekey. Clawback needs THRESHOLD keys.
 - No separate withdrawal path: our governed actions are approvals, not custody of funds.
 - Test parameters are tiny (WT=2, RT=3, RC=5 blocks). Production values need real thought (see below).
 
@@ -57,8 +58,10 @@ air-gapped signer, collect signatures, aggregate with BLS, then submit. Nothing 
 - THRESHOLD colluding or compromised keys can still enroll arbitrary members (unbacked credit) or freeze accounts;
   timelocks only rate-limit and only rekeys have a clawback. A cap on floor per enrollment and/or an enrollment
   clawback window should be designed in Milestone 4.
-- Honest minority cannot stop a malicious rekey started by THRESHOLD keys (they cannot reach the clawback threshold).
-  The prefarm's lock-level increase addresses a version of this and is not implemented.
+- Honest minority cannot stop a malicious rekey started by THRESHOLD keys (they cannot reach the clawback threshold). The threshold raise
+  does NOT fix that: it needs THRESHOLD+1 signers, so an attacker holding THRESHOLD keys can only be outvoted if the honest side can supply
+  all the remaining signatures, which it cannot. What the raise is for: when compromise of FEWER than THRESHOLD keys is suspected, a larger
+  honest group can raise the bar before the attacker reaches it, and any rekey started in the meantime is cancelled.
 - Governance singleton genesis (initial keys, threshold, config) is audited by participants, as in v1; no contract enforces it.
 - Every governance action resets the spacing timer, so a key holder quorum (or anyone able to submit valid
   approvals) can occupy the timer; only THRESHOLD signers can spend the coin, so this is a quorum-only concern.

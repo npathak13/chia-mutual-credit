@@ -76,6 +76,11 @@ Residual: a colluding quorum can still mint up to MAX_BATCH x MAX_CREDIT per WT 
 | after quorum revocation: slots, freeze, execute | all rejected, immediately |
 Not tested: contention starvation of the governance coin; a malicious or mistaken root (the quorum must audit a batch before signing).
 
+## Threshold raise (test_governance_raise.py)
+Rejected: fewer than THRESHOLD+1 signers, more than THRESHOLD+1, a bad signature among them, and a raise beyond the number of keys. Accepted: THRESHOLD+1
+signers raise the threshold immediately and cancel a pending rekey; afterwards the old threshold no longer suffices. It does NOT stop an attacker who already
+holds THRESHOLD keys (see ADR 0003).
+
 ## Cost (mempool cost units; block max 11,000,000,000)
 Chia charges 12,000 per byte of puzzle reveal + solution, so cost is dominated by puzzle *size*, not execution.
 | Operation | Cost | Notes |
