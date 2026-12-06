@@ -30,6 +30,7 @@ Tested with Python 3.14, chia-blockchain 2.7.6, clvm_tools_rs 0.4.0.
 - Bilateral: 12 SpendSim checks pass (regression baseline).
 - Governance (ADR 0003): m-of-n (3-of-5 in tests) governance singleton replaces the single admin key; approvals
   are messages, with rate-limit timelock, rekey, clawback and permissionless completion (Chia prefarm pattern).
+- Recommendation (ADR 0007): run with a credit cap (MAX_CREDIT); the uncapped profile exists only for Komunitin compatibility.
 - Credit limits (ADR 0004): MAX_CREDIT and per-spend approval caps bound a compromised quorum; governance-approved
   limit changes that can never exclude a member's balance. Limit *policy* is still open.
 - Community (stateless, ADR 0002): admin-signed ticket enrollment, multilateral payments that spend

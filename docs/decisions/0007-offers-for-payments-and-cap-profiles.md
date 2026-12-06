@@ -22,6 +22,13 @@ payments up to 2^62 settle.
 that bound reduces to MAX_BATCH per approval window and the quorum's own honesty. The strict profile (small cap) remains the
 recommended reference for anyone who wants the stronger guarantee; the capped test run still exercises it.
 
+## Recommendation: use a cap
+Reference default = capped. The cap is the only ON-CHAIN bound on what a compromised governance quorum can mint, so
+"uncapped" is an explicit opt-in for Komunitin's optional `maximumBalance`, not the default.
+Sizing: `MAX_CREDIT` is part of the community identity (ticket and every account's CONFIG), so it cannot be raised later
+without migrating to a new community. Choose it with real headroom (roughly 10-100x the largest limit expected to be
+granted) so it is a guardrail, not a daily constraint. The per-member limits that policy sets (ADR 0006) live far below it.
+
 ## Tiered authority (accepted, NOT designed)
 An online delegate with bounded, rate-limited authority plus the offline quorum for rekeys and large changes is the intended
 direction. The open problem: governance approvals are opaque (target, message) pairs, so bounds on "how large a change"
