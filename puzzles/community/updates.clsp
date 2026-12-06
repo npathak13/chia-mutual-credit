@@ -58,11 +58,11 @@
             (list 87 EXPIRY)
             (list 50 PK (th (list MSG LINK)))
             (list (if ROLE 67 66) 18 MSG PEER_FULL)
-            (list (q . 64) LINK)   ;; ASSERT_CONCURRENT_SPEND; opcode quoted: a bare 64 is the symbol @ (ADR 0001)
+            (list (q . 64) LINK)   ;; ASSERT_CONCURRENT_SPEND; opcode quoted: a bare 64 is the symbol @ (see README, "Notes for Chialisp authors")
             (list 51 (inner-hash SELF CONFIG ID PK FLOOR CEIL EXPIRY NEXT) 1))
       (x)))
   ;; ARG = (ROLE AMOUNT PEER LINK). Taken apart explicitly: the compiler mis-binds destructuring that
-  ;; nests a tuple inside a tuple (see ADR 0001 for the class of problem), so each level is destructured once.
+  ;; nests a tuple inside a tuple (see README, "Notes for Chialisp authors"), so each level is destructured once.
   (defun linked-pay (SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL ARG CFG)
     (linked-pay2 SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL
       (f ARG) (f (r ARG)) (f (r (r ARG))) (f (r (r (r ARG)))) CFG))

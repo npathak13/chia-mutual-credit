@@ -2,7 +2,7 @@
 
 Classic Chialisp parses the integer literal 66 as the symbol 'B', so a parameter
 named B silently replaces the literal (e.g. opcode SEND_MESSAGE) with its value.
-This produced INVALID_CONDITION in the first community trade (see ADR 0001).
+This produced INVALID_CONDITION in the first community trade (see README, "Notes for Chialisp authors").
 """
 import re
 from pathlib import Path

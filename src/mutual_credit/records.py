@@ -1,6 +1,6 @@
 """Self-authenticating economic records (the content that would be published in a DataLayer-style store).
 
-Design (docs/decisions/0012): the party who WRITES a store cannot forge a record, because each record carries the BLS
+Design (see README, "Records and DataLayer"): the party who WRITES a store cannot forge a record, because each record carries the BLS
 signatures of the parties it names. A store provides ordering, availability and a Merkle root; authenticity comes from
 the signatures. Records never create or move credit; they are evidence that the credit-limit policy MAY weigh
 (src/mutual_credit/policy.py), and a verified signature proves only that the named key said it, not that work was done.
