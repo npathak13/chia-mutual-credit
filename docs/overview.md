@@ -90,9 +90,19 @@ Residual risk: a colluding quorum can still enroll members up to the configured 
 - **Per-account throughput:** one account can be in one payment per block.
 - **Governance is real power:** freezing is immediate, and the quorum decides membership; the design bounds and
   makes it visible, not removes it.
-- **Closing an account** is not implemented. Production timelocks and caps need real values.
+- **Closing an account** is not implemented (section 7b). Production timelocks and caps need real values.
 - **No tooling yet** for generating, reviewing and signing the quorum's batches offline.
 - Our readings of Chia's pre-farm design came from its documentation, not its source code.
+
+## 7b. Leaving a community
+Komunitin's terms of use already describe leaving: a member can close their account when the balance is zero or positive, and any
+positive balance is transferred to an account they choose (checked in the upstream repository at commit `a20bc7d`).
+Our design would keep that rule. Closing an account is NOT implemented here yet: it needs the account's singleton to be retired
+only at a zero balance, which is on the roadmap. Note that a positive balance is a claim on other members' goods and services, not
+money. A member who wants fiat for it can already sell it by paying another member or the community and settling the fiat side
+off-chain; offering a built-in cash-out would turn credit into a redeemable asset and shift risk onto whoever buys it, which is a
+policy decision for each community rather than something this software should assume. Members never hold the inter-community voucher
+described in section 8; only communities do.
 
 ## 8. Settlement between communities (planned, not built)
 The intended mechanism uses what already exists: each community has gateway accounts, and a trade across
