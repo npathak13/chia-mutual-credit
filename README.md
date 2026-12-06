@@ -2,12 +2,24 @@
 
 **A group of people can run their own economy with this software. Members trade by balance. No member must buy money first.**
 
-Example: Ana cuts Ben's grass. Ana gets 30 units. Ben loses 30 units. A unit is a record of who gave more and who got more. The balances of all members always add up to zero.
-
-This project tests one question. Can a blockchain (Chia) enforce the rules of such an economy? The project uses no token and no central bookkeeper.
-
 > **Status: research prototype.** We tested it only in the Chia simulator. No one audited it. Real people did not use it. Do not use it in production.
 > It has no connection to the Community Exchange System or to Komunitin.
+
+## Why this project exists
+
+The [Community Exchange System (CES)](https://www.community-exchange.org/) is an established network of trading groups. Members in a group trade goods and services with each other. They do not use national money. Each member has a balance. A trade moves units from one balance to another. This method is called mutual credit.
+
+[Komunitin](https://github.com/community-exchange-network/komunitin) is the modern software of CES. Komunitin keeps the account balances on the [Stellar](https://stellar.org/) blockchain. A Stellar balance cannot go below zero. So Komunitin stores each negative balance in an indirect way. It stores the balance plus the credit limit, and it keeps the credit limit in its own database.
+
+This project started as a test. The author read about CES and saw how its software records the balances. The author thought that Chia could express the same rules in a more direct way. Chia lets a coin carry a signed number that can go below zero, and its network can enforce rules about that number. We built a simulation to find out if this is true.
+
+The result is a working model of the core rules, tested in the Chia simulator. It is not a plan to replace CES or Komunitin. We did not build an adapter for Komunitin. We only studied its code ([docs/komunitin-integration.md](docs/komunitin-integration.md)).
+
+## The idea in one example
+
+A group of people agrees to trade with each other. Ana cuts Ben's grass. Ana gets 30 units. Ben loses 30 units. A unit is a record of who gave more and who got more. No member must buy units first. The balances of all members always add up to zero.
+
+This project tests one question. Can a blockchain enforce the rules of such an economy? The project uses no token and no central bookkeeper.
 
 ## What a community can do
 
@@ -71,6 +83,17 @@ We used Python 3.14, chia-blockchain 2.7.6 and clvm_tools_rs 0.4.0. The test key
 - The DataLayer service and mirrors. They need a running node.
 - An independent audit.
 - An adapter for existing software. We analyzed it in docs/komunitin-integration.md. We did not build it.
+
+## Links
+
+- Community Exchange System: <https://www.community-exchange.org/>
+- Komunitin (source code, AGPL-3.0): <https://github.com/community-exchange-network/komunitin>
+- Credit Commons (a protocol for transfers between different servers and systems): <https://creditcommons.net/>
+- Chia blockchain (source code): <https://github.com/Chia-Network/chia-blockchain>
+- Chialisp (the language of Chia coin programs): <https://chialisp.com/>
+- Chia coin messages (CHIP-25): <https://github.com/Chia-Network/chips/blob/main/CHIPs/chip-0025.md>
+- How Chia protects its pre-farm (the model for our governance): <https://docs.chia.net/guides/custody-tool-description>
+- Climate Action Data Trust (an example of DataLayer in use): <https://github.com/Chia-Network/cadt>
 
 ## License
 
