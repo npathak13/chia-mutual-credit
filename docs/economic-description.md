@@ -66,4 +66,4 @@ A member can leave with a negative balance. The software cannot make this member
 - It does not make people pay. It keeps the balances correct. The people decide if they pay a debt.
 - It is not private. Anyone can see the balances and the trades.
 - The keepers have real power. They admit members and they can pause accounts. The design limits this power and makes it visible. It does not remove it.
-- It is an experiment. We tested it only in a computer simulation. Real people did not use it. No independent person reviewed it.
+- It is an experiment. It was tested only in a computer simulation. Real people did not use it. No independent person reviewed it.

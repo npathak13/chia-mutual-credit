@@ -2,7 +2,7 @@
 
 **A group of people can run their own economy with this software. Members trade by balance. No member must buy money first.**
 
-> **Status: research prototype.** We tested it only in the Chia simulator. No one audited it. Real people did not use it. Do not use it in production.
+> **Status: research prototype.** It runs only in the Chia simulator. No one audited it. Real people did not use it. Do not use it in production.
 > It has no connection to the Community Exchange System or to Komunitin.
 
 ## Why this project exists
@@ -11,9 +11,9 @@ The [Community Exchange System (CES)](https://www.community-exchange.org/) is an
 
 [Komunitin](https://github.com/community-exchange-network/komunitin) is the modern software of CES. Komunitin keeps the account balances on the [Stellar](https://stellar.org/) blockchain. A Stellar balance cannot go below zero. So Komunitin stores each negative balance in an indirect way. It stores the balance plus the credit limit, and it keeps the credit limit in its own database.
 
-This project started as a test. The author read about CES and saw how its software records the balances. The author thought that Chia could express the same rules in a more direct way. Chia lets a coin carry a signed number that can go below zero, and its network can enforce rules about that number. We built a simulation to find out if this is true.
+This started as a test of an idea. I read about CES and saw how its software records the balances. I thought that Chia could express the same rules in a more direct way. Chia lets a coin carry a signed number that can go below zero, and its network can enforce rules about that number. This repo is the test of that idea.
 
-The result is a working model of the core rules, tested in the Chia simulator. It is not a plan to replace CES or Komunitin. We did not build an adapter for Komunitin. We only studied its code ([docs/komunitin-integration.md](docs/komunitin-integration.md)).
+The result is a working model of the core rules, tested in the Chia simulator. It is not a plan to replace CES or Komunitin. There is no adapter for Komunitin. Its code is only studied here ([docs/komunitin-integration.md](docs/komunitin-integration.md)).
 
 ## The idea in one example
 
@@ -38,9 +38,9 @@ It is not money. A unit has no interest and a member cannot change units into cu
 
 **Read the full description: [docs/economic-description.md](docs/economic-description.md)**
 
-## What we tested
+## What is tested
 
-We tested the software in a simulation. We tested attacks as much as normal use. There are 28 automated tests. The software reports each refusal with the error code of the network. A passed test shows that the attack failed for the correct reason.
+The tests run in a simulation. They test attacks as much as normal use. There are 28 automated tests. The software reports each refusal with the error code of the network. A passed test shows that the attack failed for the correct reason.
 
 The attacks include: false members, one-sided payments, payments over a limit, bad signatures, repeated payments, a hostile community, broken trades between communities, changed records and a removed block.
 
@@ -75,14 +75,14 @@ python -m pytest tests -q
 python tests/consensus/test_community.py | grep -E '^PASS|rejected'
 ```
 
-We used Python 3.14, chia-blockchain 2.7.6 and clvm_tools_rs 0.4.0. The test keys and test funds are for the simulator only.
+Tested with Python 3.14, chia-blockchain 2.7.6 and clvm_tools_rs 0.4.0. The test keys and test funds are for the simulator only.
 
 ### Open items
 
-- An optional token for settlement between communities. We did not build it. See ADR 0009.
+- An optional token for settlement between communities. Not built. See ADR 0009.
 - The DataLayer service and mirrors. They need a running node.
 - An independent audit.
-- An adapter for existing software. We analyzed it in docs/komunitin-integration.md. We did not build it.
+- An adapter for existing software. Analyzed in docs/komunitin-integration.md. Not built.
 
 ## Links
 
@@ -92,7 +92,7 @@ We used Python 3.14, chia-blockchain 2.7.6 and clvm_tools_rs 0.4.0. The test key
 - Chia blockchain (source code): <https://github.com/Chia-Network/chia-blockchain>
 - Chialisp (the language of Chia coin programs): <https://chialisp.com/>
 - Chia coin messages (CHIP-25): <https://github.com/Chia-Network/chips/blob/main/CHIPs/chip-0025.md>
-- How Chia protects its pre-farm (the model for our governance): <https://docs.chia.net/guides/custody-tool-description>
+- How Chia protects its pre-farm (the model for the governance here): <https://docs.chia.net/guides/custody-tool-description>
 - Climate Action Data Trust (an example of DataLayer in use): <https://github.com/Chia-Network/cadt>
 
 ## License
