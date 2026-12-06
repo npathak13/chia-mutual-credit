@@ -59,6 +59,7 @@ async def main():
                 await sim.farm_block()
             else:
                 assert status.name != 'SUCCESS', (status,error)
+                print('   rejected:', error.name if error else status.name)
         def spend(state, sol):
             return make_spend(state.coin, full(state.id,state.inner),
                 st.solution_for_singleton(state.lineage,ONE,Program.to(sol)))

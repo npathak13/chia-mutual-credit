@@ -1,7 +1,7 @@
 (
-  (defun ah (X) (sha256 1 X))
-  (defun ph (L R) (sha256 2 L R))
-  (defun th (X) (if (l X) (ph (th (f X)) (th (r X))) (ah X)))
+  (defun ah (VAL) (sha256 1 VAL))
+  (defun ph (LEFT RIGHT) (sha256 2 LEFT RIGHT))
+  (defun th (VAL) (if (l VAL) (ph (th (f VAL)) (th (r VAL))) (ah VAL)))
   (defun cons-env (ARGS)
     (if ARGS
       (ph (ah 4) (ph (ph (ah 1) (f ARGS)) (ph (cons-env (r ARGS)) (ah ()))))

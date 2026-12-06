@@ -50,6 +50,7 @@ async def main():
                 await sim.farm_block()
             else:
                 assert status.name != 'SUCCESS', (status, error)
+                print('   rejected:', error.name if error else status.name)
             return error
         accounts = []
         launch_spends = []
