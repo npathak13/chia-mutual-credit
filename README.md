@@ -30,4 +30,8 @@ Python 3.14, chia-blockchain 2.7.6, clvm_tools_rs 0.4.0. Test keys and funding a
 Done in the simulator: bilateral baseline, multilateral payments, forgery-resistant membership, m-of-n governance,
 pre-authorized controlled spends, credit-limit changes, pre-signed payment halves, cost measurement.
 Open: inter-community settlement, DataLayer records, Komunitin adapter, audit. Details and limits: docs/overview.md.
-No license has been chosen yet.
+
+## License
+GNU Affero General Public License v3.0 only (`AGPL-3.0-only`), the same license Komunitin uses. See `LICENSE`.
+This project depends on, but does not include, Chia's Apache-2.0 libraries (`chia-blockchain`, `clvm`, `clvm_tools_rs`),
+which are compatible with AGPL-3.0 use.

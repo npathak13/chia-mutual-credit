@@ -7,6 +7,8 @@ name = "mutual-credit"
 version = "0.1.0"
 description = "Chia-native mutual-credit protocol (Chialisp singletons)"
 requires-python = ">=3.12"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
 dependencies = ["chia-blockchain==2.7.6", "clvm_tools_rs==0.4.0"]
 
 [project.optional-dependencies]
