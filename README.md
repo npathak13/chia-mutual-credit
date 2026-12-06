@@ -15,6 +15,10 @@ This started as a test of an idea. I read about CES and saw how its software rec
 
 The result is a working model of the core rules, tested in the Chia simulator. It is not a plan to replace CES or Komunitin. There is no adapter for Komunitin. Its code is only studied here ([docs/komunitin-integration.md](docs/komunitin-integration.md)).
 
+## Disclosure
+
+I used to work at Chia Network. I do not work there now. I am not affiliated with Chia Network, and this is not an official Chia project.
+
 ## The idea in one example
 
 A group of people agrees to trade with each other. Ana cuts Ben's grass. Ana gets 30 units. Ben loses 30 units. A unit is a record of who gave more and who got more. No member must buy units first. The balances of all members always add up to zero.
