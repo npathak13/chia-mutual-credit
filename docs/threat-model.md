@@ -50,6 +50,18 @@ Evidence level: Chia SpendSim only. Unaudited. Each row below is an executable t
 | clawback with too few signers | rejected; with THRESHOLD signers it cancels the rekey and completion then fails |
 | rekey completes (by anyone); old keyset approves; account given the pre-rekey governance state | old keys dead; stale state rejected; new keyset works |
 
+## Credit limits and enrollment safeguards (tests L1-L4)
+| Attack / case | Result |
+|---|---|
+| payment past a member's floor | rejected; after governance raises the floor the same payment settles (balance -101 vs old floor -100) |
+| limits beyond MAX_CREDIT (floor or ceiling); positive floor / negative ceiling | rejected |
+| limits that exclude the current balance (either side) | rejected: governance cannot push a balance out of bounds |
+| limit change with no governance spend / too few signers / wrong signature | rejected |
+| tighten limits to the balance | allowed; payments away from the balance blocked, toward it allowed |
+| enroll with floor or ceiling beyond MAX_CREDIT | rejected at the ticket |
+| governance spend with more than MAX_BATCH approvals, or none | rejected |
+Residual: a colluding quorum can still mint up to MAX_BATCH x MAX_CREDIT per WT blocks.
+
 ## Cost (mempool cost units; block max 11,000,000,000)
 Chia charges 12,000 per byte of puzzle reveal + solution, so cost is dominated by puzzle *size*, not execution.
 | Operation | Cost | Notes |
@@ -57,11 +69,13 @@ Chia charges 12,000 per byte of puzzle reveal + solution, so cost is dominated b
 | v1 bilateral payment (2 spends) | ~85-86M | baseline |
 | v2 roster payment (3 spends, 3 members) | ~137M | grows with roster |
 | payment before governance (2 spends) | ~100.8M |
-| **current payment (2 spends)** | **~108.5M** | independent of membership size; ~109 payments fit in a block cost budget |
+| payment with governance reference | ~108.5M |
+| **current payment (2 spends)** | **~120.6M** (~91 per block cost budget) | independent of membership size; ~109 payments fit in a block cost budget |
 | enrollment (governance approval + ticket + launcher) | ~99M | one-time; was ~35.6M with a single signature |
 | renewal / freeze (governance approval + account) | ~113M | |
 | governance rekey start / clawback / complete | ~60M / ~60M / ~55M | rare |
 | payment after the governance change | ~108.5M | +7.7% over ~100.8M: the governance reference grew each account's curried config |
+| payment after limit-change support | ~120.6M | +11%: account puzzle grew ~500 bytes of code payments never run (ADR 0004) |
 CLVM execution alone is ~0.31M per inner puzzle + ~0.05-0.08M singleton wrapper per spend (before the hardening).
 Roster design estimate (community spend CLVM measured, account overhead approximated): ~445M/payment at
 100 members, ~3.4B at 1,000, ~10B at 3,000 (about the whole block budget).

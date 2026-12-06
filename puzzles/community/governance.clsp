@@ -4,8 +4,10 @@
 ;; rekey that must wait out a clawback window, completion by anyone.
 ;;
 ;; Curried: (SELF GCFG PKS THRESHOLD PENDING)
-;;   GCFG    = (WT RT RC SLACK) block heights: approval spacing, rekey spacing,
-;;             rekey clawback window, tolerance for the signer-supplied current height
+;;   GCFG    = (WT RT RC SLACK MAX_BATCH): block heights for approval spacing, rekey spacing,
+;;             rekey clawback window, tolerance for the signer-supplied current height;
+;;             MAX_BATCH caps the approvals in one governance spend (bounds what a quorum can
+;;             mint or change per WT window)
 ;;   PKS     = n distinct 48-byte public keys;  THRESHOLD = signatures required (1 <= THRESHOLD <= n)
 ;;   PENDING = () or (NEW_PKS NEW_M READY_HEIGHT)
 ;; Solution: (ACTION ARG1 ARG2 ARG3 ARG4)
@@ -49,7 +51,8 @@
     (list 51 (curry-hash SELF (list (ah SELF) (th GCFG) (th KEYS) (ah THRESHOLD) (th PENDING_NEXT))) 1))
 
   (defun approve (SELF GCFG PKS THRESHOLD PENDING SIGNERS APPROVALS)
-    (if (authorized PKS THRESHOLD SIGNERS)
+    (if (all (authorized PKS THRESHOLD SIGNERS) (> (count APPROVALS) 0)
+             (not (> (count APPROVALS) (f (r (r (r (r GCFG))))))))
       (c (list 73 1)
         (c (list 82 (f GCFG))                      ;; ASSERT_HEIGHT_RELATIVE: spacing since last action
           (c (successor SELF GCFG PKS THRESHOLD PENDING)

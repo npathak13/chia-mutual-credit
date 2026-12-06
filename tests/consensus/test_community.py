@@ -44,6 +44,8 @@ class Acct:
     tparent: bytes
     expiry: int
     balance: int = 0
+    floor: int = FLOOR
+    ceil: int = CEIL
 
     @property
     def pk(self):
@@ -60,8 +62,9 @@ async def main():
     gkeys = [AugSchemeMPL.key_gen(bytes([20 + i]) * 32) for i in range(5)]   # governance signers, 3-of-5
     gkeys2 = [AugSchemeMPL.key_gen(bytes([40 + i]) * 32) for i in range(5)]  # keyset after a rekey, 2-of-5
     key_of = {bytes(k.get_g1()): k for k in gkeys + gkeys2 + [rogue_sk]}
-    WT, RT_, RC, SLACK = 2, 3, 5, 10          # approval spacing, rekey spacing, clawback window, slack
-    gcfg = [WT, RT_, RC, SLACK]
+    WT, RT_, RC, SLACK, MAX_BATCH = 2, 3, 5, 10, 2   # spacing, rekey spacing, clawback window, slack, batch cap
+    MAX_CREDIT = 200                           # immutable cap on any account's |credit limit|
+    gcfg = [WT, RT_, RC, SLACK, MAX_BATCH]
     GCFG_HASH = Program.to(gcfg).get_tree_hash()
     funding = Program.to(1)  # anyone-can-spend, simulator only
 
@@ -72,10 +75,10 @@ async def main():
         return st.puzzle_for_singleton(a_id, inner_puzzle)
 
     def acct_inner(a):
-        return inner(a.id, a.pk, a.expiry, a.balance)
+        return inner(a.id, a.pk, a.expiry, a.balance, a.floor, a.ceil)
 
     def peer_tuple(a, balance=None):
-        return [a.id, a.pk, FLOOR, CEIL, a.expiry, a.balance if balance is None else balance]
+        return [a.id, a.pk, a.floor, a.ceil, a.expiry, a.balance if balance is None else balance]
 
     costs, last_ok = {}, []
     async with sim_and_client(defaults=constants) as (sim, client):
@@ -97,7 +100,7 @@ async def main():
         await sim.farm_block()
         gov = Gov(gov_id, Coin(gov_id, st.puzzle_for_singleton(gov_id, g_inner0).get_tree_hash(), ONE),
                   st.lineage_proof_for_coinsol(gls), gpks, 3, [])
-        GOV = [gov_id, gmod.get_tree_hash(), GCFG_HASH]
+        GOV = [gov_id, gmod.get_tree_hash(), GCFG_HASH, MAX_CREDIT]
         ticket_puzzle = tmod.curry(tmod.get_tree_hash(), st.SINGLETON_MOD_HASH,
                                    st.SINGLETON_LAUNCHER_HASH, GOV, amod.get_tree_hash())
         T = ticket_puzzle.get_tree_hash()
@@ -213,7 +216,7 @@ async def main():
             a_id = ls0.coin.name()
             genesis = inner(a_id, pk, expiry, zero_bal)
             _, launcher_spend = st.launch_conditions_and_coinsol(ticket, genesis, [], ONE)
-            floor_spent = -500 if attack == "tampered-params" else FLOOR
+            floor_spent = -150 if attack == "tampered-params" else FLOOR
             gstate = [gov.pks, gov.m + 1, gov.pending] if attack == "stale-gov-state" else gov_state()
             sol = [ticket.parent_coin_info, pk, floor_spent, CEIL, expiry, gstate]
             spends = [make_spend(ticket, ticket_puzzle, Program.to(sol))]
@@ -274,8 +277,10 @@ async def main():
             msg = pay_msg(a, peer, m_amount) if role == 0 else pay_msg(peer, a, m_amount)
             return cs, sign(a.coin, signer or a.sk, msg)
 
-        async def advance(a, cs, delta=0, expiry=None):
+        async def advance(a, cs, delta=0, expiry=None, limits=None):
             a.balance += delta
+            if limits is not None:
+                a.floor, a.ceil = limits
             if expiry is not None:
                 a.expiry = expiry
             a.lineage = st.lineage_proof_for_coinsol(cs)
@@ -529,6 +534,79 @@ async def main():
         await trade(charlie, alice, 1)
         assert sum(x.balance for x in accounts) == 0
         print("PASS X7c governance re-enabled charlie; conservation holds", [x.balance for x in accounts])
+
+        # ======================= credit limits and enrollment safeguards =======================
+        print("--- credit limits ---")
+
+        async def set_limits(a, new_floor, new_ceil, mode=None):
+            target = full_puzzle(a.id, acct_inner(a)).get_tree_hash()
+            msg = Program.to([b"mc/limits/v3", a.id, new_floor, new_ceil]).get_tree_hash()
+            sol = [3, [new_floor, new_ceil], gov_state(), a.tparent]
+            cs = make_spend(a.coin, full_puzzle(a.id, acct_inner(a)),
+                            st.solution_for_singleton(a.lineage, ONE, Program.to(sol)))
+            if mode == "no-governance":
+                return [cs], []
+            gcs, gsigs = await gov_approve([[target, msg]], mode)
+            return [gcs, cs], gsigs
+
+        # L1: a payment that would cross dave's floor is rejected, then governance widens the limits
+        assert dave.balance > -100
+        big = dave.balance + 100 + 1                      # one past dave's floor of -100
+        await trade(dave, bob, big, "past-floor-before-raise", RT)
+        spends, sigs = await set_limits(dave, -150, 150)
+        await push(spends, sigs, label="L1 raise")
+        await farm()
+        await advance_gov(spends[0])
+        await advance(dave, spends[1], 0, None, (-150, 150))
+        await trade(dave, bob, big)                       # now within the raised floor
+        assert dave.balance < -100
+        print("PASS L1 governance raised dave's limits; the previously rejected payment now settles", dave.balance)
+
+        # L2: cap, containment and sign rules
+        for label, nf, nc, expect in [
+            ("above-cap-floor", -201, 150, RT), ("above-cap-ceil", -150, 201, RT),
+            ("excludes-balance-floor", dave.balance + 1, 150, RT),   # floor above current balance
+            ("excludes-balance-ceil", -150, dave.balance - 1, RT),
+            ("positive-floor", 1, 150, RT), ("negative-ceil", -150, -1, RT),
+        ]:
+            spends, sigs = await set_limits(dave, nf, nc)
+            await push(spends, sigs, ok=False, expect=expect, label="L2 " + label)
+            print("PASS L2 limit change rejected:", label)
+        for mode, expect in [("no-governance", MSG), ("too-few", RT), ("wrong-sig", {"BAD_AGGREGATE_SIGNATURE"})]:
+            spends, sigs = await set_limits(dave, -120, 120, mode)
+            await push(spends, sigs, ok=False, expect=expect, label="L2 " + mode)
+            print("PASS L2 limit change without valid governance rejected:", mode)
+
+        # L3: governance can tighten limits down to the balance, but never past it
+        tight = (min(dave.balance, 0), max(dave.balance, 0))
+        spends, sigs = await set_limits(dave, *tight)
+        await push(spends, sigs, label="L3 tighten")
+        await farm()
+        await advance_gov(spends[0])
+        await advance(dave, spends[1], 0, None, tight)
+        await trade(dave, alice, 1, "tightened-no-room", RT)
+        await trade(alice, dave, 1)                       # moving toward zero is still allowed
+        print("PASS L3 limits tightened to the balance; payments away from it blocked, toward it allowed")
+
+        # L4: enrollment safeguards (hard cap on credit; batch cap per governance spend)
+        for label, fl, cl in [("floor-over-cap", -201, 100), ("ceil-over-cap", -100, 201)]:
+            tk = await new_ticket()
+            pkx = bytes(keys[6].get_g1())
+            _, l0 = st.launch_conditions_and_coinsol(tk, inner(b"", pkx, FAR, 0, fl, cl), [], ONE)
+            xid = l0.coin.name()
+            _, lx = st.launch_conditions_and_coinsol(tk, inner(xid, pkx, FAR, 0, fl, cl), [], ONE)
+            ts = make_spend(tk, ticket_puzzle, Program.to([tk.parent_coin_info, pkx, fl, cl, FAR, gov_state()]))
+            m_ = Program.to([b"mc/enroll/v3", xid, pkx, fl, cl, FAR]).get_tree_hash()
+            gcs, gsigs = await gov_approve([[T, m_]])
+            await push([gcs, ts, lx], gsigs, ok=False, expect=RT, label="L4 " + label)
+            print("PASS L4 enrollment above MAX_CREDIT rejected:", label)
+        many = [[bytes(32), bytes(32)] for _ in range(MAX_BATCH + 1)]
+        gcs, gsigs = await gov_approve(many)
+        await push([gcs], gsigs, ok=False, expect=RT, label="L4 batch-cap")
+        gcs, gsigs = await gov_approve([])
+        await push([gcs], gsigs, ok=False, expect=RT, label="L4 empty-batch")
+        print(f"PASS L4 governance spend with {MAX_BATCH + 1} approvals (cap {MAX_BATCH}) or none rejected")
+        assert sum(x.balance for x in accounts) == 0
 
         # ======================= governance protocol tests =======================
         print("--- governance ---")
