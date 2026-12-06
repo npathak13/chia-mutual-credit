@@ -14,6 +14,7 @@ tests/model/                  pure-Python reference model + puzzle lint (NOT con
 tests/consensus/              Chia SpendSim tests (source of truth), incl. adversarial cases
 docs/decisions/               architecture decision records
 docs/threat-model.md          trust model, attack results, measured costs
+src/mutual_credit/policy.py   reference credit-limit policies (off-chain proposals; ADR 0006)
 docs/proof-of-concept-v1.md  what v1 demonstrates; docs/v1-*, v2-* are the original design notes
 ```
 
