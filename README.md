@@ -1,43 +1,33 @@
-# Chia-native mutual credit
+# Chia-native mutual credit (research prototype)
 
-Signed mutual-credit balances held in Chia singleton state (Chialisp), intended as a settlement
-layer that can replace Komunitin's Stellar accounting backend. One evolving protocol, not
-versioned forks. Not audited; do not deploy on mainnet. Passing SpendSim is not production readiness.
+Signed mutual-credit balances held in Chia singleton state (Chialisp), explored as a settlement layer for
+mutual-credit communities such as those on CES/Komunitin. No token is issued.
+
+**Start here: [docs/overview.md](docs/overview.md)**, a plain-language explanation of what has and has not been shown.
+Prototype, simulator-only, unaudited; not affiliated with CES or Komunitin.
 
 ## Layout
 ```
-puzzles/include/hashes.clib   shared tree-hash / curry-hash library
-puzzles/bilateral/            two-member protocol (regression baseline, git tag v1-baseline)
-puzzles/community/            ticket-enrolled members, stateless multilateral payments (ADR 0002)
-src/mutual_credit/harness.py  shared SpendSim helpers (compile, fork-activated constants)
-tests/model/                  pure-Python reference model + puzzle lint (NOT consensus evidence)
-tests/consensus/              Chia SpendSim tests (source of truth), incl. adversarial cases
-docs/decisions/               architecture decision records
-docs/threat-model.md          trust model, attack results, measured costs
-src/mutual_credit/policy.py   reference credit-limit policies (off-chain proposals; ADR 0006)
-docs/proof-of-concept-v1.md  what v1 demonstrates; docs/v1-*, v2-* are the original design notes
+puzzles/include/        shared Chialisp helpers (tree hashes, account hashing)
+puzzles/bilateral/      two-member protocol: the original regression baseline (git tag v1-baseline)
+puzzles/community/      account, enrollment ticket, governance singleton, delegated update puzzle
+src/mutual_credit/      SpendSim harness; reference credit-limit policies (policy.py)
+tests/model/            pure-Python checks, puzzle lint, policy tests (not consensus evidence)
+tests/consensus/        Chia SpendSim tests, including the adversarial suite (source of truth)
+docs/                   overview, ADRs (decisions/), threat model, Komunitin analysis, research notes
 ```
 
-## Setup / run
+## Run
 ```
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements.lock && pip install -e '.[dev]'
-pytest tests            # or: pytest tests/model ; pytest tests/consensus
+python -m pytest tests -q
+python tests/consensus/test_community.py | grep -E '^PASS|rejected'
 ```
-Tested with Python 3.14, chia-blockchain 2.7.6, clvm_tools_rs 0.4.0.
+Python 3.14, chia-blockchain 2.7.6, clvm_tools_rs 0.4.0. Test keys and funding are for the simulator only.
 
 ## Status
-- Bilateral: 12 SpendSim checks pass (regression baseline).
-- Governance (ADR 0003): m-of-n (3-of-5 in tests) governance singleton replaces the single admin key; approvals
-  are messages, with rate-limit timelock, rekey, clawback and permissionless completion (Chia prefarm pattern).
-- Recommendation (ADR 0007): run with a credit cap (MAX_CREDIT); the uncapped profile exists only for Komunitin compatibility.
-- Pre-authorized controlled spends (ADR 0008): no discretionary online key; the quorum signs a Merkle root of
-  approvals, anyone executes them, a delegate only assigns pre-minted slots, a freeze key can only freeze.
-- Credit limits (ADR 0004): MAX_CREDIT and per-spend approval caps bound a compromised quorum; governance-approved
-  limit changes that can never exclude a member's balance. Limit *policy* is still open.
-- Community (stateless, ADR 0002): admin-signed ticket enrollment, multilateral payments that spend
-  only the two accounts, concurrent settlement of disjoint pairs in one block, counterfeit-member
-  rejection (no ticket ancestry / different code), expiry + admin renewal as bounded-staleness revocation.
-  The earlier roster design is tag `v2-roster-baseline`.
-- Open: credit governance,
-  inter-community settlement, DataLayer, Komunitin adapter.
+Done in the simulator: bilateral baseline, multilateral payments, forgery-resistant membership, m-of-n governance,
+pre-authorized controlled spends, credit-limit changes, pre-signed payment halves, cost measurement.
+Open: inter-community settlement, DataLayer records, Komunitin adapter, audit. Details and limits: docs/overview.md.
+No license has been chosen yet.

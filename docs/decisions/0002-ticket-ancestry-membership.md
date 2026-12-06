@@ -2,6 +2,9 @@
 
 **Status:** implemented and SpendSim-verified. Supersedes the roster design (tag `v2-roster-baseline`).
 
+> **Partly superseded.** The single admin key described below was replaced by an m-of-n governance singleton (ADR 0003)
+> and approvals became content-bound messages (ADR 0008). The ancestry mechanism and the cost findings still apply as written.
+
 ## Problem
 The v2 community singleton had to be spent in every payment (roster lookup), so the whole
 community settled at most one payment per block, and every payment's cost grew with the roster.
