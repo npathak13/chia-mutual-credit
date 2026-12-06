@@ -1,0 +1,11 @@
+;; Requires hashes.clib. Shared between account.clsp and ticket.clsp so both derive
+;; identical puzzle hashes for an account.
+;; CONFIG = (TOP LAUNCHER TICKET ADMIN): singleton mod hash, launcher puzzle hash,
+;; enrollment-ticket puzzle hash (the community identity) and admin public key.
+(
+  (defun full-hash (TOP LAUNCHER ID INNER)
+    (curry-hash TOP (list (th (c TOP (c ID LAUNCHER))) INNER)))
+  (defun inner-hash (SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL)
+    (curry-hash SELF (list (ah SELF) (th CONFIG) (ah ID) (ah PK) (ah FLOOR) (ah CEIL)
+                           (ah EXPIRY) (ah BAL))))
+)

@@ -8,7 +8,7 @@ versioned forks. Not audited; do not deploy on mainnet. Passing SpendSim is not 
 ```
 puzzles/include/hashes.clib   shared tree-hash / curry-hash library
 puzzles/bilateral/            two-member protocol (regression baseline, git tag v1-baseline)
-puzzles/community/            community singleton + dynamic membership + multilateral payments
+puzzles/community/            ticket-enrolled members, stateless multilateral payments (ADR 0002)
 src/mutual_credit/harness.py  shared SpendSim helpers (compile, fork-activated constants)
 tests/model/                  pure-Python reference model + puzzle lint (NOT consensus evidence)
 tests/consensus/              Chia SpendSim tests (source of truth), incl. adversarial cases
@@ -26,7 +26,9 @@ Tested with Python 3.14, chia-blockchain 2.7.6, clvm_tools_rs 0.4.0.
 
 ## Status
 - Bilateral: 12 SpendSim checks pass (regression baseline).
-- Community: enrollment + multilateral payments pass, incl. Bob->Alice then Alice->Charlie
-  without Bob's coin spending, and adversarial cases (see ADR 0001 for the earlier failure).
-- Open: concurrent settlement (community singleton serializes all payments), credit governance,
+- Community (stateless, ADR 0002): admin-signed ticket enrollment, multilateral payments that spend
+  only the two accounts, concurrent settlement of disjoint pairs in one block, counterfeit-member
+  rejection (no ticket ancestry / different code), expiry + admin renewal as bounded-staleness revocation.
+  The earlier roster design is tag `v2-roster-baseline`.
+- Open: credit governance,
   inter-community settlement, DataLayer, Komunitin adapter.
