@@ -133,7 +133,14 @@ The two payments must be atomic. Each payment is already atomic alone. A Chia co
 
 A trade across three communities is six spends in one cycle. It works the same way.
 
-The tests show that these cases fail: a missing leg, a link to the wrong coin, a removed link, a direct payment between members of different communities, a payment past the risk limit of a gateway, and a hostile community that tries to renew, change or enrol accounts of another community.
+The tests show that these cases fail:
+
+- a missing leg
+- a link to the wrong coin
+- a removed link
+- a direct payment between members of different communities
+- a payment past the risk limit of a gateway
+- a hostile community that tries to renew, change or enrol accounts of another community
 
 Not solved: the exchange rate is agreed off-chain. Each leg enforces its own amount, but the payer's signature does not bind what the payee receives. The software does not find routes.
 
@@ -181,7 +188,19 @@ There are 28 automated tests: `python -m pytest tests -q`. Model tests use plain
 | `test_indexer`, `test_reorg` | state from chain data; one removed block |
 | `tests/model` | policies, records, and the lint for compiler traps |
 
-The attacks include: false members; accounts with a start balance; accounts with other code; one-sided, unequal or replayed payments; bad or missing signatures; limits that are broken; a wrong number of signers, repeated keys or keys out of order; changed terms of a slot; replay of a pre-approved action; old keys after a rekey; a foreign community; broken links in a trade; edited records; a non-owner who updates a store; and a removed block.
+The attacks include:
+
+- false members, accounts with a start balance, and accounts with other code
+- one-sided, unequal or replayed payments
+- bad or missing signatures
+- broken limits
+- a wrong number of signers, repeated keys, or keys out of order
+- changed terms of a slot, and replay of a pre-approved action
+- old keys after a rekey
+- a foreign community
+- broken links in a trade
+- edited records, and a non-owner who updates a store
+- a removed block
 
 ## Costs
 
