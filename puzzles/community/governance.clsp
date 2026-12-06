@@ -1,0 +1,93 @@
+;; Community governance singleton (inner puzzle): an m-of-n BLS multisig that approves
+;; membership actions and can rekey itself. Pattern adapted from Chia's prefarm custody
+;; (internal-custody): m-of-n signatures, timelocks measured from the last action, a
+;; rekey that must wait out a clawback window, completion by anyone.
+;;
+;; Curried: (SELF GCFG PKS THRESHOLD PENDING)
+;;   GCFG    = (WT RT RC SLACK) block heights: approval spacing, rekey spacing,
+;;             rekey clawback window, tolerance for the signer-supplied current height
+;;   PKS     = n distinct 48-byte public keys;  THRESHOLD = signatures required (1 <= THRESHOLD <= n)
+;;   PENDING = () or (NEW_PKS NEW_M READY_HEIGHT)
+;; Solution: (ACTION ARG1 ARG2 ARG3 ARG4)
+;;   0 approve : ARG1=SIGNERS ARG2=APPROVALS, each approval = (TARGET_PUZZLE_HASH MESSAGE)
+;;   1 rekey   : ARG1=SIGNERS ARG2=NEW_PKS ARG3=NEW_M ARG4=NOW
+;;   2 clawback: ARG1=SIGNERS (cancels a pending rekey)
+;;   3 complete: no arguments; anyone, once READY_HEIGHT is reached
+;; SIGNERS must be exactly THRESHOLD keys, a subsequence of PKS (so no key can be counted twice).
+(mod (SELF GCFG PKS THRESHOLD PENDING ACTION ARG1 ARG2 ARG3 ARG4)
+  (include hashes.clib)
+
+  (defun count (ITEMS) (if ITEMS (+ 1 (count (r ITEMS))) 0))
+  (defun cat (LEFT RIGHT) (if LEFT (c (f LEFT) (cat (r LEFT) RIGHT)) RIGHT))
+  (defun member (ITEM ITEMS)
+    (if ITEMS (if (= ITEM (f ITEMS)) 1 (member ITEM (r ITEMS))) ()))
+  (defun distinct (ITEMS)
+    (if ITEMS (if (member (f ITEMS) (r ITEMS)) () (distinct (r ITEMS))) 1))
+  (defun all-keys (ITEMS)
+    (if ITEMS (if (= (strlen (f ITEMS)) 48) (all-keys (r ITEMS)) ()) 1))
+  (defun subsequence (KEYS SIGNERS)
+    (if SIGNERS
+      (if KEYS
+        (if (= (f SIGNERS) (f KEYS))
+          (subsequence (r KEYS) (r SIGNERS))
+          (subsequence (r KEYS) SIGNERS))
+        ())
+      1))
+  (defun authorized (KEYS THRESHOLD SIGNERS)
+    (all (> THRESHOLD 0) (= (count SIGNERS) THRESHOLD) (subsequence KEYS SIGNERS)))
+  (defun valid-keyset (NEW_KEYS NEW_THRESHOLD)
+    (all (> NEW_THRESHOLD 0) (not (> NEW_THRESHOLD (count NEW_KEYS)))
+         (distinct NEW_KEYS) (all-keys NEW_KEYS)))
+
+  (defun signatures (SIGNERS MSG)
+    (if SIGNERS (c (list 50 (f SIGNERS) MSG) (signatures (r SIGNERS) MSG)) ()))
+  (defun messages (APPROVALS)
+    (if APPROVALS
+      (c (list 66 18 (f (r (f APPROVALS))) (f (f APPROVALS))) (messages (r APPROVALS)))
+      ()))
+  (defun successor (SELF GCFG KEYS THRESHOLD PENDING_NEXT)
+    (list 51 (curry-hash SELF (list (ah SELF) (th GCFG) (th KEYS) (ah THRESHOLD) (th PENDING_NEXT))) 1))
+
+  (defun approve (SELF GCFG PKS THRESHOLD PENDING SIGNERS APPROVALS)
+    (if (authorized PKS THRESHOLD SIGNERS)
+      (c (list 73 1)
+        (c (list 82 (f GCFG))                      ;; ASSERT_HEIGHT_RELATIVE: spacing since last action
+          (c (successor SELF GCFG PKS THRESHOLD PENDING)
+            (cat (signatures SIGNERS (th (list "gov/approve" APPROVALS)))
+                 (messages APPROVALS)))))
+      (x)))
+
+  (defun start-rekey (SELF GCFG PKS THRESHOLD PENDING SIGNERS NEW_PKS NEW_M NOW)
+    (if (all (not PENDING) (authorized PKS THRESHOLD SIGNERS) (valid-keyset NEW_PKS NEW_M))
+      (c (list 73 1)
+        (c (list 82 (f (r GCFG)))
+          (c (list 83 NOW)                         ;; NOW is within SLACK of the real height
+            (c (list 87 (+ NOW (f (r (r (r GCFG))))))
+              (c (successor SELF GCFG PKS THRESHOLD
+                    (list NEW_PKS NEW_M (+ NOW (f (r (r GCFG))))))
+                (signatures SIGNERS (th (list "gov/rekey" NEW_PKS NEW_M NOW))))))))
+      (x)))
+
+  (defun clawback (SELF GCFG PKS THRESHOLD PENDING SIGNERS)
+    (if (all PENDING (authorized PKS THRESHOLD SIGNERS))
+      (c (list 73 1)
+        (c (successor SELF GCFG PKS THRESHOLD ())
+          (signatures SIGNERS (th (list "gov/clawback" PENDING)))))
+      (x)))
+
+  (defun complete (SELF GCFG PENDING)
+    (if PENDING
+      (c (list 73 1)
+        (c (list 83 (f (r (r PENDING))))
+          (list (successor SELF GCFG (f PENDING) (f (r PENDING)) ()))))
+      (x)))
+
+  (if (= ACTION 0)
+    (approve SELF GCFG PKS THRESHOLD PENDING ARG1 ARG2)
+    (if (= ACTION 1)
+      (start-rekey SELF GCFG PKS THRESHOLD PENDING ARG1 ARG2 ARG3 ARG4)
+      (if (= ACTION 2)
+        (clawback SELF GCFG PKS THRESHOLD PENDING ARG1)
+        (if (= ACTION 3)
+          (complete SELF GCFG PENDING)
+          (x))))))

@@ -6,7 +6,8 @@ Evidence level: Chia SpendSim only. Unaudited. Each row below is an executable t
 ## Who is trusted for what
 | Party | Can | Cannot |
 |---|---|---|
-| Admin key | decide who enrolls (via signed tickets); renew, shorten or freeze any account instantly | move or alter a balance; debit/credit without the owner's key; reuse a signature on another coin |
+| Governance quorum (THRESHOLD of n keys, ADR 0003; was a single admin key) | approve enrollments; renew, shorten or freeze any account; rekey after a clawback window | move or alter a balance; debit/credit without the owner's key; replay an approval (messages exist only in the bundle that spends the governance coin) |
+| Fewer than THRESHOLD keys | nothing | approve, rekey, or claw back |
 | Account owner | pay/receive within own floor/ceiling while unexpired | self-renew; exceed limits; credit themselves without a payer's signature |
 | Anyone | create tickets or coins, submit bundles | enroll, forge membership, move another account |
 
@@ -34,7 +35,20 @@ Evidence level: Chia SpendSim only. Unaudited. Each row below is an executable t
 2. X1 hardening added: `ASSERT_MY_PUZZLE_HASH` + 32-byte ancestry proof. Cost +5.3M per payment bundle (+5.5%).
 3. Economic (not consensus) risk: a member can run to the floor and never renew; the debt remains but is
    unenforceable in the real world. Credit-limit governance and participation records address this.
-4. Single admin key is a single point of trust for membership and freezing.
+4. (Resolved in ADR 0003) the single admin key is replaced by an m-of-n governance singleton with timelocks, clawback and rekey. Residual: a colluding quorum can still enroll arbitrary members or freeze accounts.
+
+## Governance attacks (tests G*, X5, X7 in tests/consensus/test_community.py)
+| Attack | Result |
+|---|---|
+| fewer than / more than THRESHOLD signers; signer not in PKS; the same key twice; keys out of order | rejected (runtime error) |
+| right signer list, one signature by the wrong key | rejected (BAD_AGGREGATE_SIGNATURE) |
+| enrollment / renewal with no governance spend, or with stale governance state | rejected (message not sent or received) |
+| approval for ticket A used to enroll via ticket B | rejected |
+| second approval before the spacing timelock | held back, lands only after the spacing (created 65, spent 68, WT=2) |
+| rekey with duplicate keys / threshold 0 / threshold > n / short key / backdated NOW | rejected |
+| second rekey while one is pending; complete before the window | rejected |
+| clawback with too few signers | rejected; with THRESHOLD signers it cancels the rekey and completion then fails |
+| rekey completes (by anyone); old keyset approves; account given the pre-rekey governance state | old keys dead; stale state rejected; new keyset works |
 
 ## Cost (mempool cost units; block max 11,000,000,000)
 Chia charges 12,000 per byte of puzzle reveal + solution, so cost is dominated by puzzle *size*, not execution.
@@ -42,9 +56,12 @@ Chia charges 12,000 per byte of puzzle reveal + solution, so cost is dominated b
 |---|---|---|
 | v1 bilateral payment (2 spends) | ~85-86M | baseline |
 | v2 roster payment (3 spends, 3 members) | ~137M | grows with roster |
-| **current payment (2 spends)** | **~100.8M** | independent of membership size; ~109 payments fit in a block cost budget |
-| enrollment (ticket + launcher) | ~35.6M | one-time |
-| renewal / freeze | ~49.4M | |
+| payment before governance (2 spends) | ~100.8M |
+| **current payment (2 spends)** | **~108.5M** | independent of membership size; ~109 payments fit in a block cost budget |
+| enrollment (governance approval + ticket + launcher) | ~99M | one-time; was ~35.6M with a single signature |
+| renewal / freeze (governance approval + account) | ~113M | |
+| governance rekey start / clawback / complete | ~60M / ~60M / ~55M | rare |
+| payment after the governance change | ~108.5M | +7.7% over ~100.8M: the governance reference grew each account's curried config |
 CLVM execution alone is ~0.31M per inner puzzle + ~0.05-0.08M singleton wrapper per spend (before the hardening).
 Roster design estimate (community spend CLVM measured, account overhead approximated): ~445M/payment at
 100 members, ~3.4B at 1,000, ~10B at 3,000 (about the whole block budget).

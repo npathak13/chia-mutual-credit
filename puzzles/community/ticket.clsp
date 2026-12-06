@@ -1,33 +1,37 @@
 ;; Enrollment ticket. A 1-mojo coin with this puzzle is the only way to mint a member:
-;; spending it requires the admin's signature over the member's parameters, creates the
+;; spending it requires the governance singleton's approval of the member's parameters, creates the
 ;; singleton launcher, and asserts the launcher announces the exact zero-balance account
 ;; puzzle. The ticket's own puzzle hash is the community identity that accounts check.
-;; Curried: (SELF TOP LAUNCHER ADMIN AMOD)   Solution: (TPARENT PK FLOOR CEIL EXPIRY)
-(mod (SELF TOP LAUNCHER ADMIN AMOD TPARENT PK FLOOR CEIL EXPIRY)
+;; Curried: (SELF TOP LAUNCHER GOV AMOD)   GOV = (GOV_ID GOV_MOD GCFG_HASH)
+;; Solution: (TPARENT PK FLOOR CEIL EXPIRY GSTATE)  GSTATE = governance state (PKS THRESHOLD PENDING)
+;; The enrollment must be approved by the governance singleton via a message in the same bundle.
+(mod (SELF TOP LAUNCHER GOV AMOD TPARENT PK FLOOR CEIL EXPIRY GSTATE)
   (include hashes.clib)
   (include account-hash.clib)
 
-  (defun conditions (TOP LAUNCHER ADMIN AMOD OWN OWN_ID ID PK FLOOR CEIL EXPIRY)
+  (defun conditions (TOP LAUNCHER GOV AMOD OWN OWN_ID ID PK FLOOR CEIL EXPIRY (PKS THRESHOLD PENDING)
+                     (GOV_ID GOV_MOD GCFG_HASH))
     (list
       (list 70 OWN_ID)                      ;; ASSERT_MY_COIN_ID binds TPARENT
-      (list 50 ADMIN (th (list "mc/enroll/v3" ID PK FLOOR CEIL EXPIRY)))
+      (list 67 18 (th (list "mc/enroll/v3" ID PK FLOOR CEIL EXPIRY))  ;; governance approval
+        (gov-full-hash TOP LAUNCHER GOV_ID GOV_MOD GCFG_HASH PKS THRESHOLD PENDING))
       (list 51 LAUNCHER 1)                  ;; CREATE_COIN the launcher
       (list 61 (sha256 ID                   ;; ASSERT_COIN_ANNOUNCEMENT: launcher must create
         (th (list (full-hash TOP LAUNCHER ID  ;; the zero-balance account, nothing else
-                    (inner-hash AMOD (list TOP LAUNCHER OWN ADMIN) ID PK FLOOR CEIL EXPIRY 0))
+                    (inner-hash AMOD (list TOP LAUNCHER OWN GOV) ID PK FLOOR CEIL EXPIRY 0))
                   1 ()))))))
 
-  (defun enroll (SELF TOP LAUNCHER ADMIN AMOD TPARENT PK FLOOR CEIL EXPIRY)
+  (defun enroll (SELF TOP LAUNCHER GOV AMOD TPARENT PK FLOOR CEIL EXPIRY GSTATE)
     (if (all (= (strlen PK) 48) (not (> FLOOR 0)) (not (> 0 CEIL))
              (> FLOOR -9223372036854775809) (> 9223372036854775808 CEIL) (> EXPIRY 0))
-      (conditions TOP LAUNCHER ADMIN AMOD
-        (curry-hash SELF (list (ah SELF) (ah TOP) (ah LAUNCHER) (ah ADMIN) (ah AMOD)))
+      (conditions TOP LAUNCHER GOV AMOD
+        (curry-hash SELF (list (ah SELF) (ah TOP) (ah LAUNCHER) (th GOV) (ah AMOD)))
         (sha256 TPARENT
-          (curry-hash SELF (list (ah SELF) (ah TOP) (ah LAUNCHER) (ah ADMIN) (ah AMOD))) 1)
+          (curry-hash SELF (list (ah SELF) (ah TOP) (ah LAUNCHER) (th GOV) (ah AMOD))) 1)
         (sha256 (sha256 TPARENT
-          (curry-hash SELF (list (ah SELF) (ah TOP) (ah LAUNCHER) (ah ADMIN) (ah AMOD))) 1)
+          (curry-hash SELF (list (ah SELF) (ah TOP) (ah LAUNCHER) (th GOV) (ah AMOD))) 1)
           LAUNCHER 1)
-        PK FLOOR CEIL EXPIRY)
+        PK FLOOR CEIL EXPIRY GSTATE GOV)
       (x)))
 
-  (enroll SELF TOP LAUNCHER ADMIN AMOD TPARENT PK FLOOR CEIL EXPIRY))
+  (enroll SELF TOP LAUNCHER GOV AMOD TPARENT PK FLOOR CEIL EXPIRY GSTATE))

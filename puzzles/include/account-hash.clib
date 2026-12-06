@@ -1,11 +1,16 @@
 ;; Requires hashes.clib. Shared between account.clsp and ticket.clsp so both derive
 ;; identical puzzle hashes for an account.
-;; CONFIG = (TOP LAUNCHER TICKET ADMIN): singleton mod hash, launcher puzzle hash,
-;; enrollment-ticket puzzle hash (the community identity) and admin public key.
+;; CONFIG = (TOP LAUNCHER TICKET GOV): singleton mod hash, launcher puzzle hash,
+;; enrollment-ticket puzzle hash (the community identity) and GOV = (GOV_ID GOV_MOD GCFG_HASH),
+;; the governance singleton's launcher id, module hash and tree hash of its config.
 (
   (defun full-hash (TOP LAUNCHER ID INNER)
     (curry-hash TOP (list (th (c TOP (c ID LAUNCHER))) INNER)))
   (defun inner-hash (SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL)
     (curry-hash SELF (list (ah SELF) (th CONFIG) (ah ID) (ah PK) (ah FLOOR) (ah CEIL)
                            (ah EXPIRY) (ah BAL))))
+  ;; Current full puzzle hash of the governance singleton, from its public state (PKS THRESHOLD PENDING).
+  (defun gov-full-hash (TOP LAUNCHER GOV_ID GOV_MOD GCFG_HASH PKS THRESHOLD PENDING)
+    (full-hash TOP LAUNCHER GOV_ID
+      (curry-hash GOV_MOD (list (ah GOV_MOD) GCFG_HASH (th PKS) (ah THRESHOLD) (th PENDING)))))
 )

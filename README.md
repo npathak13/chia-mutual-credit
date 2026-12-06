@@ -27,6 +27,8 @@ Tested with Python 3.14, chia-blockchain 2.7.6, clvm_tools_rs 0.4.0.
 
 ## Status
 - Bilateral: 12 SpendSim checks pass (regression baseline).
+- Governance (ADR 0003): m-of-n (3-of-5 in tests) governance singleton replaces the single admin key; approvals
+  are messages, with rate-limit timelock, rekey, clawback and permissionless completion (Chia prefarm pattern).
 - Community (stateless, ADR 0002): admin-signed ticket enrollment, multilateral payments that spend
   only the two accounts, concurrent settlement of disjoint pairs in one block, counterfeit-member
   rejection (no ticket ancestry / different code), expiry + admin renewal as bounded-staleness revocation.

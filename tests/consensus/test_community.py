@@ -23,6 +23,19 @@ FLOOR, CEIL = -100, 100
 
 
 @dataclass
+class Gov:
+    id: bytes
+    coin: Coin
+    lineage: object
+    pks: list
+    m: int
+    pending: list
+
+
+UNSET = object()
+
+
+@dataclass
 class Acct:
     id: bytes
     sk: object
@@ -41,14 +54,16 @@ async def main():
     amod = compile_puzzle("community/account.clsp")
     tmod = compile_puzzle("community/ticket.clsp")
     constants = sim_constants()
+    gmod = compile_puzzle("community/governance.clsp")
     keys = [AugSchemeMPL.key_gen(bytes([i]) * 32) for i in range(1, 10)]
-    admin, rogue_sk = keys[0], keys[8]
-    admin_pk = bytes(admin.get_g1())
+    rogue_sk = keys[8]
+    gkeys = [AugSchemeMPL.key_gen(bytes([20 + i]) * 32) for i in range(5)]   # governance signers, 3-of-5
+    gkeys2 = [AugSchemeMPL.key_gen(bytes([40 + i]) * 32) for i in range(5)]  # keyset after a rekey, 2-of-5
+    key_of = {bytes(k.get_g1()): k for k in gkeys + gkeys2 + [rogue_sk]}
+    WT, RT_, RC, SLACK = 2, 3, 5, 10          # approval spacing, rekey spacing, clawback window, slack
+    gcfg = [WT, RT_, RC, SLACK]
+    GCFG_HASH = Program.to(gcfg).get_tree_hash()
     funding = Program.to(1)  # anyone-can-spend, simulator only
-    ticket_puzzle = tmod.curry(tmod.get_tree_hash(), st.SINGLETON_MOD_HASH,
-                               st.SINGLETON_LAUNCHER_HASH, admin_pk, amod.get_tree_hash())
-    T = ticket_puzzle.get_tree_hash()
-    config = Program.to([st.SINGLETON_MOD_HASH, st.SINGLETON_LAUNCHER_HASH, T, admin_pk])
 
     def inner(a_id, pk, expiry, bal, floor=FLOOR, ceil=CEIL):
         return amod.curry(amod.get_tree_hash(), config, a_id, pk, floor, ceil, expiry, bal)
@@ -70,6 +85,23 @@ async def main():
             funding.get_tree_hash(), include_spent_coins=False)]
         assert len(funds) >= 14
         fund_iter = iter(funds)
+
+        # governance singleton: launched first; its launcher id is part of the community identity
+        gfund = next(fund_iter)
+        gov_id = st.generate_launcher_coin(gfund, ONE).name()
+        gpks = [bytes(k.get_g1()) for k in gkeys]
+        g_inner0 = gmod.curry(gmod.get_tree_hash(), gcfg, gpks, 3, [])
+        gconds, gls = st.launch_conditions_and_coinsol(gfund, g_inner0, [], ONE)
+        gconds.append(Program.to([51, funding.get_tree_hash(), int(gfund.amount) - 1]))
+        await client.push_tx(SpendBundle([make_spend(gfund, funding, Program.to(gconds)), gls], G2Element()))
+        await sim.farm_block()
+        gov = Gov(gov_id, Coin(gov_id, st.puzzle_for_singleton(gov_id, g_inner0).get_tree_hash(), ONE),
+                  st.lineage_proof_for_coinsol(gls), gpks, 3, [])
+        GOV = [gov_id, gmod.get_tree_hash(), GCFG_HASH]
+        ticket_puzzle = tmod.curry(tmod.get_tree_hash(), st.SINGLETON_MOD_HASH,
+                                   st.SINGLETON_LAUNCHER_HASH, GOV, amod.get_tree_hash())
+        T = ticket_puzzle.get_tree_hash()
+        config = Program.to([st.SINGLETON_MOD_HASH, st.SINGLETON_LAUNCHER_HASH, T, GOV])
 
         async def push(spends, sigs=(), ok=True, expect=None, label=""):
             sig = AugSchemeMPL.aggregate(list(sigs)) if sigs else G2Element()
@@ -96,6 +128,63 @@ async def main():
                 key, Program.to(msg_tree).get_tree_hash() + coin.name()
                 + constants.AGG_SIG_ME_ADDITIONAL_DATA)
 
+        # ---- governance helpers -----------------------------------------------------
+        def gov_inner():
+            return gmod.curry(gmod.get_tree_hash(), gcfg, gov.pks, gov.m, gov.pending)
+
+        def gov_full():
+            return st.puzzle_for_singleton(gov.id, gov_inner())
+
+        def gov_state():
+            return [gov.pks, gov.m, gov.pending]
+
+        def pick(*idx):
+            return [gov.pks[i] for i in idx]
+
+        async def mature(n):
+            """Wait until the governance coin is old enough for ASSERT_HEIGHT_RELATIVE n."""
+            rec = await client.get_coin_record_by_name(gov.coin.name())
+            while int(sim.get_height()) < rec.confirmed_block_index + n + 1:
+                await farm()
+
+        def gov_spend(action, args, signers, msg_tree, sig_keys=None):
+            sol = Program.to([action] + args + [0] * (4 - len(args)))
+            cs = make_spend(gov.coin, gov_full(),
+                            st.solution_for_singleton(gov.lineage, ONE, sol))
+            ks = sig_keys or [key_of[pk] for pk in signers]
+            sigs = [sign(gov.coin, k, msg_tree) for k in ks] if msg_tree is not None else []
+            return cs, sigs
+
+        async def gov_approve(approvals, mode=None, wait=True):
+            if wait:
+                await mature(WT)
+            signers, sig_keys = pick(*range(gov.m)), None
+            if mode == "too-few":
+                signers = pick(*range(gov.m - 1))
+            elif mode == "too-many":
+                signers = pick(*range(gov.m + 1))
+            elif mode == "outsider":
+                signers = pick(*range(gov.m - 1)) + [bytes(rogue_sk.get_g1())]
+            elif mode == "duplicate":
+                signers = [gov.pks[0], gov.pks[0]] + pick(*range(1, gov.m - 1))
+            elif mode == "out-of-order":
+                signers = list(reversed(signers))
+            elif mode == "wrong-sig":
+                sig_keys = [key_of[pk] for pk in signers[:-1]] + [rogue_sk]
+            return gov_spend(0, [signers, approvals], signers, [b"gov/approve", approvals], sig_keys)
+
+        async def advance_gov(cs, pks=UNSET, m=UNSET, pending=UNSET):
+            if pks is not UNSET:
+                gov.pks = pks
+            if m is not UNSET:
+                gov.m = m
+            if pending is not UNSET:
+                gov.pending = pending
+            gov.lineage = st.lineage_proof_for_coinsol(cs)
+            gov.coin = Coin(gov.coin.name(), gov_full().get_tree_hash(), ONE)
+            rec = await client.get_coin_record_by_name(gov.coin.name())
+            assert rec is not None and not rec.spent
+
         async def new_ticket():
             fund = next(fund_iter)
             cond = Program.to([[51, T, 1], [51, funding.get_tree_hash(), int(fund.amount) - 1]])
@@ -104,29 +193,46 @@ async def main():
             return Coin(fund.name(), T, ONE)
 
         # ---- enrollment -------------------------------------------------------------
+        ENROLL_EXPECT = {
+            "no-launch": {"ASSERT_ANNOUNCE_CONSUMED_FAILED"},
+            "nonzero": {"ASSERT_ANNOUNCE_CONSUMED_FAILED"},
+            "tampered-params": {"ASSERT_ANNOUNCE_CONSUMED_FAILED", "MESSAGE_NOT_SENT_OR_RECEIVED"},
+            "no-governance": {"MESSAGE_NOT_SENT_OR_RECEIVED"},
+            "stale-gov-state": {"MESSAGE_NOT_SENT_OR_RECEIVED"},
+            "too-few": {"GENERATOR_RUNTIME_ERROR"}, "too-many": {"GENERATOR_RUNTIME_ERROR"},
+            "outsider": {"GENERATOR_RUNTIME_ERROR"}, "duplicate": {"GENERATOR_RUNTIME_ERROR"},
+            "out-of-order": {"GENERATOR_RUNTIME_ERROR"},
+            "wrong-sig": {"BAD_AGGREGATE_SIGNATURE"},
+        }
+
         async def enroll(name, sk, expiry=FAR, attack=None, ticket=None):
             ticket = ticket or await new_ticket()
             pk = bytes(sk.get_g1())
             zero_bal = 1 if attack == "nonzero" else 0
-            _, launcher_spend = st.launch_conditions_and_coinsol(
-                ticket, inner(b"", pk, expiry, 0), [], ONE)  # placeholder, rebuilt below
-            a_id = launcher_spend.coin.name()
+            _, ls0 = st.launch_conditions_and_coinsol(ticket, inner(b"", pk, expiry, 0), [], ONE)
+            a_id = ls0.coin.name()
             genesis = inner(a_id, pk, expiry, zero_bal)
             _, launcher_spend = st.launch_conditions_and_coinsol(ticket, genesis, [], ONE)
-            assert launcher_spend.coin.name() == a_id
-            floor_signed = FLOOR
             floor_spent = -500 if attack == "tampered-params" else FLOOR
-            sol = [ticket.parent_coin_info, pk, floor_spent, CEIL, expiry]
-            tspend = make_spend(ticket, ticket_puzzle, Program.to(sol))
-            signer = rogue_sk if attack == "wrong-admin" else admin
-            sig = sign(ticket, signer, [b"mc/enroll/v3", a_id, pk, floor_signed, CEIL, expiry])
-            spends = [tspend] + ([] if attack == "no-launch" else [launcher_spend])
+            gstate = [gov.pks, gov.m + 1, gov.pending] if attack == "stale-gov-state" else gov_state()
+            sol = [ticket.parent_coin_info, pk, floor_spent, CEIL, expiry, gstate]
+            spends = [make_spend(ticket, ticket_puzzle, Program.to(sol))]
+            if attack != "no-launch":
+                spends.append(launcher_spend)
+            sigs, gcs = [], None
+            if attack != "no-governance":
+                msg = Program.to([b"mc/enroll/v3", a_id, pk, FLOOR, CEIL, expiry]).get_tree_hash()
+                mode = attack if attack in ("too-few", "too-many", "outsider", "duplicate",
+                                            "out-of-order", "wrong-sig") else None
+                gcs, sigs = await gov_approve([[T, msg]], mode)
+                spends.insert(0, gcs)
             ok = attack is None
-            await push(spends, [sig], ok=ok, label=f"enroll {name} {attack}",
-                       expect={"ASSERT_ANNOUNCE_CONSUMED_FAILED", "BAD_AGGREGATE_SIGNATURE"})
+            await push(spends, sigs, ok=ok, label=f"enroll {name} {attack}",
+                       expect=ENROLL_EXPECT.get(attack))
             print("PASS enrollment", name, attack or "valid")
             if ok:
                 await farm()
+                await advance_gov(gcs)
                 coin = Coin(a_id, full_puzzle(a_id, genesis).get_tree_hash(), ONE)
                 rec = await client.get_coin_record_by_name(coin.name())
                 assert rec is not None and not rec.spent
@@ -136,17 +242,16 @@ async def main():
 
         # attacks on enrollment (each leaves its ticket unspent, so reuse one)
         t = await new_ticket()
-        await enroll("x", keys[1], attack="no-launch", ticket=t)
-        await enroll("x", keys[1], attack="nonzero", ticket=t)
-        await enroll("x", keys[1], attack="wrong-admin", ticket=t)
-        await enroll("x", keys[1], attack="tampered-params", ticket=t)
+        for atk in ["no-launch", "nonzero", "tampered-params", "no-governance", "stale-gov-state",
+                    "too-few", "too-many", "outsider", "duplicate", "out-of-order", "wrong-sig"]:
+            await enroll("x", keys[1], attack=atk, ticket=t)
 
         alice = await enroll("alice", keys[1], ticket=t)
         # a spent ticket cannot mint a second member
-        await push([make_spend(t, ticket_puzzle,
-                               Program.to([t.parent_coin_info, keys[2].get_g1().__bytes__(), FLOOR, CEIL, FAR]))],
-                   [sign(t, admin, [b"mc/enroll/v3", b"x", b"x", FLOOR, CEIL, FAR])],
-                   ok=False, label="ticket reuse")
+        reuse_gcs, reuse_sigs = await gov_approve([[T, b"\x00" * 32]])
+        await push([reuse_gcs, make_spend(t, ticket_puzzle, Program.to(
+            [t.parent_coin_info, bytes(keys[2].get_g1()), FLOOR, CEIL, FAR, gov_state()]))],
+                   reuse_sigs, ok=False, label="ticket reuse")
         print("PASS enrollment ticket-reuse")
         bob = await enroll("bob", keys[2])
         charlie = await enroll("charlie", keys[3])
@@ -180,7 +285,7 @@ async def main():
 
         def build(payer, payee, amount, attack=None):
             d, ds = side(payer, 0, amount, payee,
-                         signer=admin if attack == "wrong-key" else None)
+                         signer=gkeys[0] if attack == "wrong-key" else None)
             c, cs_ = side(payee, 1, amount + (1 if attack == "mismatch" else 0), payer,
                           peer_balance=payer.balance + (1 if attack == "wrong-state" else 0),
                           peer_pk=bytes(rogue_sk.get_g1()) if attack == "wrong-peer-pk" else None)
@@ -299,21 +404,29 @@ async def main():
         await trade(alice, erin, 3, "expired-payee", {"ASSERT_BEFORE_HEIGHT_ABSOLUTE_FAILED"})
         await trade(alice, charlie, 2)  # the rest of the community is unaffected
 
-        async def renew(a, new_expiry, signer):
-            sol = [2, new_expiry, [], a.tparent]
+        async def renew(a, new_expiry, mode=None, state=None):
+            target = full_puzzle(a.id, acct_inner(a)).get_tree_hash()
+            msg = Program.to([b"mc/renew/v3", a.id, new_expiry]).get_tree_hash()
+            sol = [2, new_expiry, state or gov_state(), a.tparent]
             cs = make_spend(a.coin, full_puzzle(a.id, acct_inner(a)),
                             st.solution_for_singleton(a.lineage, ONE, Program.to(sol)))
-            return cs, sign(a.coin, signer, [b"mc/renew/v3", a.id, new_expiry])
+            if mode == "no-governance":
+                return [cs], []
+            gcs, gsigs = await gov_approve([[target, msg]], mode)
+            return [gcs, cs], gsigs
 
-        cs, sig = await renew(erin, int(sim.get_height()) + 1000, rogue_sk)
-        await push([cs], [sig], ok=False, expect={"BAD_AGGREGATE_SIGNATURE"}, label="renew-bad")
-        print("PASS renewal rejected without admin signature")
+        spends, sigs = await renew(erin, int(sim.get_height()) + 1000, "no-governance")
+        await push(spends, sigs, ok=False, expect=MSG, label="renew-bad")
+        spends, sigs = await renew(erin, int(sim.get_height()) + 1000, "outsider")
+        await push(spends, sigs, ok=False, expect=RT, label="renew-bad")
+        print("PASS renewal rejected without governance approval")
         new_expiry = int(sim.get_height()) + 1000
-        cs, sig = await renew(erin, new_expiry, admin)
-        await push([cs], [sig], label="renew")
+        spends, sigs = await renew(erin, new_expiry)
+        await push(spends, sigs, label="renew")
         await farm()
-        await advance(erin, cs, 0, new_expiry)
-        print("PASS renewal with admin signature")
+        await advance_gov(spends[0])
+        await advance(erin, spends[1], 0, new_expiry)
+        print("PASS renewal with governance approval")
         await trade(erin, alice, 3)
         assert sum(x.balance for x in accounts) == 0
         print("PASS stateless multilateral settlement:", [x.balance for x in accounts])
@@ -368,51 +481,168 @@ async def main():
         await push([d, c], [ds, cs_], ok=False, expect=MSG, label="X4 noncanonical")
         print("PASS X4 non-canonical amount encoding on one side rejected")
 
-        # X5: admin's signature replayed onto a different ticket
+        # X5: governance approval for ticket A cannot be used by ticket B
         t_a, t_b = await new_ticket(), await new_ticket()
         pk6 = bytes(keys[6].get_g1())
+
         def enroll_parts(ticket):
-            g0 = inner(b"", pk6, FAR, 0)
-            _, ls0 = st.launch_conditions_and_coinsol(ticket, g0, [], ONE)
+            _, ls0 = st.launch_conditions_and_coinsol(ticket, inner(b"", pk6, FAR, 0), [], ONE)
             i = ls0.coin.name()
-            g = inner(i, pk6, FAR, 0)
-            _, ls1 = st.launch_conditions_and_coinsol(ticket, g, [], ONE)
-            ts = make_spend(ticket, ticket_puzzle, Program.to([ticket.parent_coin_info, pk6, FLOOR, CEIL, FAR]))
+            _, ls1 = st.launch_conditions_and_coinsol(ticket, inner(i, pk6, FAR, 0), [], ONE)
+            ts = make_spend(ticket, ticket_puzzle, Program.to(
+                [ticket.parent_coin_info, pk6, FLOOR, CEIL, FAR, gov_state()]))
             return i, ls1, ts
         ia, lsa, tsa = enroll_parts(t_a)
         ib, lsb, tsb = enroll_parts(t_b)
-        sig_a = sign(t_a, admin, [b"mc/enroll/v3", ia, pk6, FLOOR, CEIL, FAR])
-        await push([tsb, lsb], [sig_a], ok=False, expect={"BAD_AGGREGATE_SIGNATURE"}, label="X5 sig-replay")
-        print("PASS X5 admin signature for ticket A cannot enroll via ticket B")
+        msg_a = Program.to([b"mc/enroll/v3", ia, pk6, FLOOR, CEIL, FAR]).get_tree_hash()
+        gcs, gsigs = await gov_approve([[T, msg_a]])
+        await push([gcs, tsb, lsb], gsigs, ok=False, expect=MSG, label="X5 approval-replay")
+        print("PASS X5 approval for ticket A cannot enroll via ticket B")
 
         # X6: replay a previously accepted bundle
         await push(list(last_ok[-3].coin_spends), [], ok=False, label="X6 replay")
         print("PASS X6 replay of an accepted bundle rejected")
 
-        # X7: admin powers and limits. The admin CAN freeze any account instantly (renewal to a past
-        # expiry needs only the admin's signature) and re-enable it, but cannot move balances.
-        d, ds = side(charlie, 0, 1, alice, signer=admin)
+        # X7: governance powers and limits. M-of-N signers CAN freeze any account immediately
+        # (approve a renewal to a past expiry) and re-enable it, but cannot move balances.
+        d, ds = side(charlie, 0, 1, alice, signer=gkeys[0])
         c, cs_ = side(alice, 1, 1, charlie)
-        await push([d, c], [ds, cs_], ok=False, expect={"BAD_AGGREGATE_SIGNATURE"}, label="X7 admin-debit")
-        print("PASS X7a admin cannot debit an account without the owner's key")
+        await push([d, c], [ds, cs_], ok=False, expect={"BAD_AGGREGATE_SIGNATURE"}, label="X7 gov-key-debit")
+        print("PASS X7a governance keys cannot debit an account without the owner's key")
         before = charlie.balance
-        cs, sig = await renew(charlie, 1, admin)
-        await push([cs], [sig], label="X7 freeze")
+        spends, sigs = await renew(charlie, 1)
+        await push(spends, sigs, label="X7 freeze")
         await farm()
-        await advance(charlie, cs, 0, 1)
+        await advance_gov(spends[0])
+        await advance(charlie, spends[1], 0, 1)
         assert charlie.balance == before
         await trade(charlie, alice, 1, "frozen-payer", {"ASSERT_BEFORE_HEIGHT_ABSOLUTE_FAILED"})
         await trade(alice, charlie, 1, "frozen-payee", {"ASSERT_BEFORE_HEIGHT_ABSOLUTE_FAILED"})
-        cs, sig = await renew(charlie, FAR, charlie.sk)
-        await push([cs], [sig], ok=False, expect={"BAD_AGGREGATE_SIGNATURE"}, label="X7 self-unfreeze")
-        print("PASS X7b admin froze charlie instantly (balance untouched); owner cannot self-unfreeze")
-        cs, sig = await renew(charlie, FAR, admin)
-        await push([cs], [sig], label="X7 unfreeze")
+        spends, sigs = await renew(charlie, FAR, "no-governance")
+        await push(spends, sigs, ok=False, expect=MSG, label="X7 self-unfreeze")
+        print("PASS X7b governance froze charlie (balance untouched); owner cannot self-unfreeze")
+        spends, sigs = await renew(charlie, FAR)
+        await push(spends, sigs, label="X7 unfreeze")
         await farm()
-        await advance(charlie, cs, 0, FAR)
+        await advance_gov(spends[0])
+        await advance(charlie, spends[1], 0, FAR)
         await trade(charlie, alice, 1)
         assert sum(x.balance for x in accounts) == 0
-        print("PASS X7c admin re-enabled charlie; conservation holds", [x.balance for x in accounts])
+        print("PASS X7c governance re-enabled charlie; conservation holds", [x.balance for x in accounts])
+
+        # ======================= governance protocol tests =======================
+        print("--- governance ---")
+        APPROVE_EXPECT = {"ASSERT_HEIGHT_RELATIVE_FAILED", "PENDING"}
+
+        # G1: approvals are rate-limited (relative timelock since the last governance action)
+        spends, sigs = await renew(dave, FAR + 1)
+        await push(spends, sigs, label="G1 approve")
+        await farm()
+        await advance_gov(spends[0])
+        await advance(dave, spends[1], 0, FAR + 1)
+        d_target = full_puzzle(bob.id, acct_inner(bob)).get_tree_hash()
+        d_msg = Program.to([b"mc/renew/v3", bob.id, FAR + 1]).get_tree_hash()
+        gcs, gsigs = await gov_approve([[d_target, d_msg]], wait=False)
+        bob_cs = make_spend(bob.coin, full_puzzle(bob.id, acct_inner(bob)),
+                            st.solution_for_singleton(bob.lineage, ONE, Program.to(
+                                [2, FAR + 1, gov_state(), bob.tparent])))
+        await push([gcs, bob_cs], gsigs, ok=False, expect=APPROVE_EXPECT, label="G1 too-soon")
+        # It is held as PENDING, not included: the governance coin is still unspent next block.
+        await farm()
+        rec = await client.get_coin_record_by_name(gov.coin.name())
+        assert not rec.spent, "approval must not land before the spacing timelock"
+        created = rec.confirmed_block_index
+        while not rec.spent:                       # ...and it lands once the spacing has passed
+            await farm()
+            rec = await client.get_coin_record_by_name(gov.coin.name())
+            assert int(sim.get_height()) < created + WT + 5
+        assert rec.spent_block_index >= created + WT, (rec.spent_block_index, created, WT)
+        await advance_gov(gcs)
+        await advance(bob, bob_cs, 0, FAR + 1)
+        print(f"PASS G1 approval was held back until the spacing timelock (created {created}, "
+              f"spent {rec.spent_block_index}, WT={WT})")
+
+        # G2: rekey. Invalid keysets, bad signer sets and a backdated NOW are rejected.
+        # (A future-dated NOW is merely held back and can only lengthen the clawback window.)
+        new_pks = [bytes(k.get_g1()) for k in gkeys2]
+        old_state = gov_state()
+        await mature(RT_)
+        now = int(sim.get_height())
+        signers = pick(0, 1, 2)
+        dup_pks = [new_pks[0], new_pks[0]] + new_pks[2:]
+        for label, npks, nm, nnow, sg, expect in [
+            ("duplicate-keys", dup_pks, 2, now, signers, RT),
+            ("threshold-zero", new_pks, 0, now, signers, RT),
+            ("threshold>n", new_pks, 6, now, signers, RT),
+            ("short-key", new_pks[:4] + [b"x" * 10], 2, now, signers, RT),
+            ("too-few-signers", new_pks, 2, now, pick(0, 1), RT),
+            ("now-too-old", new_pks, 2, now - 20, signers, {"ASSERT_BEFORE_HEIGHT_ABSOLUTE_FAILED", "IMPOSSIBLE_HEIGHT_ABSOLUTE_CONSTRAINTS"}),
+        ]:
+            cs, sigs = gov_spend(1, [sg, npks, nm, nnow], sg, [b"gov/rekey", npks, nm, nnow])
+            await push([cs], sigs, ok=False, expect=expect, label="G2 " + label)
+            print("PASS G2 rekey rejected:", label)
+
+        # G3: clawback. Start a malicious rekey, cancel it, show completion is then impossible.
+        attacker_pks = [bytes(AugSchemeMPL.key_gen(bytes([60 + i]) * 32).get_g1()) for i in range(5)]
+        now = int(sim.get_height())
+        cs, sigs = gov_spend(1, [signers, attacker_pks, 1, now], signers, [b"gov/rekey", attacker_pks, 1, now])
+        await push([cs], sigs, label="gov rekey-start")
+        await farm()
+        await advance_gov(cs, pending=[attacker_pks, 1, now + RC])
+        cs2, sigs2 = gov_spend(1, [signers, new_pks, 2, now], signers, [b"gov/rekey", new_pks, 2, now])
+        await push([cs2], sigs2, ok=False, expect=RT, label="G3 second-rekey-while-pending")
+        print("PASS G3a a second rekey while one is pending is rejected")
+        cs3, _ = gov_spend(3, [], [], None)
+        await push([cs3], [], ok=False, expect={"ASSERT_HEIGHT_ABSOLUTE_FAILED", "PENDING"}, label="G3 complete-early")
+        print("PASS G3b completion before the clawback window is rejected")
+        cb, cbsigs = gov_spend(2, [signers], signers, [b"gov/clawback", gov.pending])
+        bad_cb, bad_sigs = gov_spend(2, [pick(0, 1)], pick(0, 1), [b"gov/clawback", gov.pending])
+        await push([bad_cb], bad_sigs, ok=False, expect=RT, label="G3 clawback-too-few")
+        await push([cb], cbsigs, label="gov clawback")
+        await farm()
+        await advance_gov(cb, pending=[])
+        while int(sim.get_height()) < now + RC + 1:
+            await farm()
+        cs3, _ = gov_spend(3, [], [], None)
+        await push([cs3], [], ok=False, expect=RT, label="G3 complete-after-clawback")
+        print("PASS G3c clawback cancelled the rekey; completion now impossible")
+
+        # G4: honest rekey to the new keyset, completed by anyone after the window
+        await mature(RT_)
+        now = int(sim.get_height())
+        cs, sigs = gov_spend(1, [signers, new_pks, 2, now], signers, [b"gov/rekey", new_pks, 2, now])
+        await push([cs], sigs, label="gov rekey-start")
+        await farm()
+        await advance_gov(cs, pending=[new_pks, 2, now + RC])
+        while int(sim.get_height()) < now + RC:
+            await farm()
+        cs, _ = gov_spend(3, [], [], None)
+        await push([cs], [], label="gov complete")
+        await farm()
+        await advance_gov(cs, pks=new_pks, m=2, pending=[])
+        print("PASS G4 rekey completed by anyone after the window:", "2-of-5 new keyset active")
+
+        # old keys are dead; the stale governance state is rejected; new keys work
+        spends, sigs = await renew(bob, FAR + 1, "outsider")
+        await push(spends, sigs, ok=False, expect=RT, label="G4 outsider")
+        await mature(WT)
+        old_signers = [bytes(k.get_g1()) for k in gkeys[:3]]
+        approvals = [[full_puzzle(bob.id, acct_inner(bob)).get_tree_hash(),
+                      Program.to([b"mc/renew/v3", bob.id, FAR + 1]).get_tree_hash()]]
+        ocs, osigs = gov_spend(0, [old_signers, approvals], old_signers, [b"gov/approve", approvals])
+        await push([ocs], osigs, ok=False, expect=RT, label="G4 old-keys")
+        print("PASS G4 old keyset can no longer approve")
+        spends, sigs = await renew(bob, FAR + 1, state=old_state)
+        await push(spends, sigs, ok=False, expect=MSG, label="G4 stale-state")
+        print("PASS G4 account rejects approval pinned to the pre-rekey governance state")
+        spends, sigs = await renew(bob, FAR + 1)
+        await push(spends, sigs, label="G4 renew-new-keys")
+        await farm()
+        await advance_gov(spends[0])
+        await advance(bob, spends[1], 0, FAR + 1)
+        print("PASS G4 new 2-of-5 keyset approves a renewal")
+        assert sum(x.balance for x in accounts) == 0
+
         print("BUNDLE COST (mempool item cost):")
         for k, v in costs.items():
             print(f"   {k:28s} {v:>12,}")
