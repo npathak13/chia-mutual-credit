@@ -115,6 +115,11 @@ it would reintroduce the thing the project exists to avoid: something members mu
 where a CAT might earn its place is settling net imbalances between communities in a pre-existing asset, which would
 use an existing token, not a new one. See `docs/decisions/0009-inter-community-without-a-cat.md`.
 
+## 8b. Economic records (partly built)
+Agreements, fulfilment attestations and disputes are modelled as records that carry their parties' own signatures, so a store's
+writer cannot forge them (ADR 0012). The format, verification and the link into credit-limit policy are implemented and unit-tested; the
+actual publication through Chia's DataLayer is not integrated, because DataLayer needs a running node that we could not simulate.
+
 ## 9. What we would like to hear from the community
 1. Does the **administrator model** (quorum, pre-authorised batches, a freeze key, no power to debit) match how
    communities actually operate? What routine actions are we missing?
