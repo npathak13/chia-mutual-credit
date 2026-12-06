@@ -243,3 +243,36 @@ class Community:
         await self.env.farm()
         await self.advance(payer, d, -amount)
         await self.advance(payee, c, +amount)
+
+    # ---- governance: pre-authorised batches ---------------------------------------------
+    def _gov_full(self):
+        return st.puzzle_for_singleton(
+            self.gov.id, self.gmod.curry(self.gmod.get_tree_hash(), self.gcfg, self.gov.pks, self.gov.m, self.gov.state))
+
+    def gov_spend(self, action, args):
+        args = list(args) + [0] * (4 - len(args))
+        return make_spend(self.gov.coin, self._gov_full(), st.solution_for_singleton(
+            self.gov.lineage, ONE, Program.to([action] + args)))
+
+    async def set_auth(self, root, delegate=(), freezer=(), label="set-auth"):
+        """The offline quorum installs a root (and optional delegate/freezer keys): one signature set."""
+        signers = self.gov.pks[:self.gov.m]
+        root = root if root else []
+        delegate = bytes(delegate) if delegate else []
+        freezer = bytes(freezer) if freezer else []
+        cs = self.gov_spend(4, [signers, root, delegate, freezer])
+        sigs = [self.env.sign(self.gov.coin, self.key_of[pk], [b"gov/set-auth", root, delegate, freezer])
+                for pk in signers]
+        await self.env.push([cs], sigs, label=label)
+        await self.env.farm()
+        self.gov.state = [self.gov.state[0], root, delegate, freezer]
+        await self.advance_gov(cs)
+
+    def execute_spend(self, entries):
+        """Anyone can run pre-authorised approvals: entries = [(message, proof), ...]. No signature."""
+        return self.gov_spend(5, [[[m, p] for m, p in entries]])
+
+    def gov_update_spend(self, a, op, arg):
+        """Account spend that consumes a governance approval (renew / limits / freeze)."""
+        sol = [2, 0, [self.umod, op, arg, self.gov_state()], a.tparent]
+        return make_spend(a.coin, self.full(a), st.solution_for_singleton(a.lineage, ONE, Program.to(sol)))

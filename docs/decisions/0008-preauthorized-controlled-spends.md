@@ -38,4 +38,7 @@ slot enrollment ~133M; freeze ~172M; payments unchanged at ~101.6M. The governan
 - A compromised freezer can freeze members (availability harm, no credit creation); the quorum unfreezes.
 - Leaf reuse is prevented by content binding, not by consuming the leaf; if a quorum later re-approves a state equal to a used OLD value, the old leaf revives.
 - New: `set-auth` is signed over (root, delegate, freezer) but the root's CONTENT is only reviewable off-chain; the quorum must verify the batch before signing.
-- Not built: tooling that generates, publishes and audits batches (policy output -> renewals/limits tree); offline signing workflow.
+- Batch tooling now exists (`src/mutual_credit/batch.py`, tested end to end in `tests/consensus/test_batch_policy.py`): build the tree, serialise to a
+  human-readable JSON file that re-derives its root, and audit every item against chain state before the quorum signs (stale old values, limits
+  that exclude a balance or exceed the cap, unknown accounts all flagged). Not built: the offline signing workflow itself (carrying an unsigned
+  bundle to air-gapped signers) and publication of batches.
