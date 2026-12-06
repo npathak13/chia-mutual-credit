@@ -52,7 +52,7 @@ class Acct:
         return bytes(self.sk.get_g1())
 
 
-async def main():
+async def main(max_credit=200):
     amod = compile_puzzle("community/account.clsp")
     tmod = compile_puzzle("community/ticket.clsp")
     umod = compile_puzzle("community/updates.clsp")   # supplied only when governance updates an account
@@ -65,7 +65,7 @@ async def main():
     gkeys2 = [AugSchemeMPL.key_gen(bytes([40 + i]) * 32) for i in range(5)]  # keyset after a rekey, 2-of-5
     key_of = {bytes(k.get_g1()): k for k in gkeys + gkeys2 + [rogue_sk]}
     WT, RT_, RC, SLACK, MAX_BATCH = 2, 3, 5, 10, 2   # spacing, rekey spacing, clawback window, slack, batch cap
-    MAX_CREDIT = 200                           # immutable cap on any account's |credit limit|
+    MAX_CREDIT = max_credit                    # immutable cap on any |credit limit| (2**63-1 = effectively uncapped)
     gcfg = [WT, RT_, RC, SLACK, MAX_BATCH]
     GCFG_HASH = Program.to(gcfg).get_tree_hash()
     funding = Program.to(1)  # anyone-can-spend, simulator only
@@ -566,7 +566,7 @@ async def main():
 
         # L2: cap, containment and sign rules
         for label, nf, nc, expect in [
-            ("above-cap-floor", -201, 150, RT), ("above-cap-ceil", -150, 201, RT),
+            ("above-cap-floor", -(MAX_CREDIT + 1), 150, RT), ("above-cap-ceil", -150, MAX_CREDIT + 1, RT),
             ("excludes-balance-floor", dave.balance + 1, 150, RT),   # floor above current balance
             ("excludes-balance-ceil", -150, dave.balance - 1, RT),
             ("positive-floor", 1, 150, RT), ("negative-ceil", -150, -1, RT),
@@ -591,7 +591,7 @@ async def main():
         print("PASS L3 limits tightened to the balance; payments away from it blocked, toward it allowed")
 
         # L4: enrollment safeguards (hard cap on credit; batch cap per governance spend)
-        for label, fl, cl in [("floor-over-cap", -201, 100), ("ceil-over-cap", -100, 201)]:
+        for label, fl, cl in [("floor-over-cap", -(MAX_CREDIT + 1), 100), ("ceil-over-cap", -100, MAX_CREDIT + 1)]:
             tk = await new_ticket()
             pkx = bytes(keys[6].get_g1())
             _, l0 = st.launch_conditions_and_coinsol(tk, inner(b"", pkx, FAR, 0, fl, cl), [], ONE)
@@ -748,6 +748,46 @@ async def main():
         print("PASS G4 new 2-of-5 keyset approves a renewal")
         assert sum(x.balance for x in accounts) == 0
 
+        # ======================= pre-signed halves (Offer-style payments) =======================
+        print("--- pre-signed halves ---")
+        # The payee signs the credit half now (a payment request); the payer completes it later. Nobody
+        # needs a debit power over someone else's account, so administered payments are not required.
+        c_half, c_sig = side(alice, 1, 3, charlie)
+        for _ in range(3):
+            await farm()
+        d_half, d_sig = side(charlie, 0, 3, alice)
+        await push([d_half, c_half], [d_sig, c_sig], label="O1 offer")
+        await farm()
+        await settle(charlie, alice, 3, (d_half, c_half))
+        print("PASS O1 payee-pre-signed credit half completed by the payer 3 blocks later", [x.balance for x in accounts])
+        # The half is bound to the payee's current coin: once the payee moves, the stale half is dead.
+        c_half, c_sig = side(alice, 1, 3, charlie)
+        await trade(alice, bob, 1)
+        d_half, d_sig = side(charlie, 0, 3, alice)
+        await push([d_half, c_half], [d_sig, c_sig], ok=False, label="O2 stale-half")
+        print("PASS O2 a pre-signed half is invalidated when the payee's coin moves")
+        # A half cannot be completed with a different amount or a different payer.
+        c_half, c_sig = side(alice, 1, 3, charlie)
+        d_half, d_sig = side(charlie, 0, 4, alice)
+        await push([d_half, c_half], [d_sig, c_sig], ok=False, expect=MSG, label="O3 amount-swap")
+        d_half, d_sig = side(bob, 0, 3, alice)
+        await push([d_half, c_half], [d_sig, c_sig], ok=False, expect=MSG, label="O3 payer-swap")
+        print("PASS O3 a pre-signed half cannot be completed with another amount or payer")
+
+        if MAX_CREDIT > 10 ** 6:
+            print("--- uncapped profile ---")
+            top = 2 ** 63 - 1
+            for acct in (bob, dave):
+                spends, sigs = await set_limits(acct, -top, top)
+                await push(spends, sigs, label="U set-extreme-limits")
+                await farm()
+                await advance_gov(spends[0])
+                await advance(acct, spends[1], 0, None, (-top, top))
+            await trade(dave, bob, 2 ** 61)
+            await trade(bob, dave, 2 ** 62)
+            print("PASS uncapped: limits of +/-(2^63-1) accepted and payments of 2^61..2^62 settle", [x.balance for x in accounts])
+            assert sum(x.balance for x in accounts) == 0
+
         print("BUNDLE COST (mempool item cost):")
         for k, v in costs.items():
             print(f"   {k:28s} {v:>12,}")
@@ -757,5 +797,11 @@ def test_community_consensus():
     asyncio.run(main())
 
 
+def test_community_uncapped_profile():
+    """MAX_CREDIT = 2**63-1: the Komunitin-compatible profile with no credit cap."""
+    asyncio.run(main(max_credit=2 ** 63 - 1))
+
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    import sys
+    asyncio.run(main(max_credit=2 ** 63 - 1 if "--uncapped" in sys.argv else 200))

@@ -3,6 +3,8 @@
 **Status:** mechanism implemented and SpendSim-verified. Policy (who decides limits and on what evidence) is NOT
 implemented; that is the rest of Milestone 4. Follows ADR 0003.
 
+> Amended by ADR 0007: MAX_CREDIT is a per-community profile; the Komunitin-compatible profile sets it to 2**63-1 (no effective cap).
+
 ## Safeguards bounding a compromised quorum (ADR 0003 open risk)
 - `MAX_CREDIT` (immutable, part of the community identity inside `GOV`): the ticket refuses to enroll a member whose
   floor is below `-MAX_CREDIT` or ceiling above `+MAX_CREDIT`, and the account refuses limit changes beyond it.
