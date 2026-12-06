@@ -55,7 +55,7 @@ This comparison is based on reading the upstream repository (commit `a20bc7d`), 
   Please do not read this as "a replacement"; it is a demonstration of one layer.
 
 ## 5. What has been shown (all in the simulator)
-Counts: 24 automated tests (six consensus suites); the main consensus run has about 120 checks, many of them attacks that must fail.
+Counts: 25 automated tests (seven consensus suites); the main consensus run has about 120 checks, many of them attacks that must fail.
 Rejections are reported with the network's own error code, so a pass means it failed for the intended reason.
 
 | Property | Evidence |
@@ -115,10 +115,11 @@ it would reintroduce the thing the project exists to avoid: something members mu
 where a CAT might earn its place is settling net imbalances between communities in a pre-existing asset, which would
 use an existing token, not a new one. See `docs/decisions/0009-inter-community-without-a-cat.md`.
 
-## 8b. Economic records (partly built)
-Agreements, fulfilment attestations and disputes are modelled as records that carry their parties' own signatures, so a store's
-writer cannot forge them (ADR 0012). The format, verification and the link into credit-limit policy are implemented and unit-tested; the
-actual publication through Chia's DataLayer is not integrated, because DataLayer needs a running node that we could not simulate.
+## 8b. Economic records and DataLayer (built and tested)
+Agreements, fulfilment attestations and disputes are records that carry their parties' own signatures, so a store's writer cannot forge them
+(ADR 0012). They are published in a real Chia DataLayer store: the Merkle root is anchored on chain, anyone can check a record's inclusion proof
+against that root and then check the parties' signatures, and the verified records feed the credit-limit policy. Tested in the simulator using
+Chia's own DataLayer puzzles and data store; the DataLayer service, subscriptions and mirrors (which need a running node) are not exercised.
 
 ## 9. What we would like to hear from the community
 1. Does the **administrator model** (quorum, pre-authorised batches, a freeze key, no power to debit) match how
@@ -135,7 +136,7 @@ actual publication through Chia's DataLayer is not integrated, because DataLayer
 git clone <this repository> && cd chia-mutual-credit
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements.lock && pip install -e '.[dev]'
-python -m pytest tests -q                                           # 24 tests
+python -m pytest tests -q                                           # 25 tests
 python tests/consensus/test_community.py | grep -E '^PASS|rejected'   # the full run
 python tests/consensus/test_community.py --uncapped | grep -E '^PASS' # no-cap profile
 ```
@@ -144,7 +145,7 @@ Tested with Python 3.14, chia-blockchain 2.7.6, clvm_tools_rs 0.4.0.
 ## 10b. Tests by area
 `test_community.py` (core protocol, governance, pre-authorised spends, limits), `test_intercommunity.py` (gateway trades),
 `test_owner_actions.py` (tighten, close), `test_batch_policy.py` (policy to batch to chain), `test_indexer.py` (state from chain),
-`test_bilateral.py` (the original baseline), plus model tests for the policies, records and the compiler-trap lint.
+`test_datalayer.py` (records in a real DataLayer store), `test_bilateral.py` (the original baseline), plus model tests for the policies, records and the compiler-trap lint.
 
 ## 11. Where to read more
 - `docs/decisions/` ADRs 0001 to 0012: each design decision, with its alternatives and open risks.

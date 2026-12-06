@@ -1,8 +1,16 @@
 # ADR 0012: Economic records as self-authenticating data, published in DataLayer-style stores
 
-**Status:** record format, verification, Merkle commitment and the link into limit policy are implemented and unit-tested
-(`src/mutual_credit/records.py`, `tests/model/test_records.py`). **Actual DataLayer is NOT integrated or run**: it is a service that
-needs a full node and wallet, and the research found no way to simulate it here.
+**Status:** implemented and verified in two layers.
+1. Record format, signature verification and the link into limit policy: `src/mutual_credit/records.py`, `tests/model/test_records.py`.
+2. A REAL DataLayer store, run in SpendSim: `src/mutual_credit/datalayer.py`, `tests/consensus/test_datalayer.py`. It uses Chia's own
+   DataLayer store singleton (`chia.wallet.db_wallet.db_wallet_puzzles`: a singleton whose inner layer holds the Merkle root, updated with a
+   `-24` metadata condition) for the on-chain half, and Chia's own `DataStore` (`chia.data_layer`) for the off-chain Merkle tree and proofs of inclusion.
+   Verified: the on-chain root equals the DataStore root; an inclusion proof checks against the ON-CHAIN root; an edited record does not match the committed
+   leaf and also fails its signatures; only the owner's key can publish a root; the root history is read back from chain data alone with every step verified;
+   a proof from an old root is visibly stale; verified records feed the credit-limit policy. Cost: about 11M to launch a store, 36M per root update.
+   Not covered: the DataLayer SERVICE and RPC, subscriptions, mirrors and file servers, which need a running node and wallet, and who may write beyond a
+   single owner key (no writer or delegate roles were found in the documentation read). The earlier statement that DataLayer cannot be run here was
+   too broad: the on-chain puzzles and the off-chain store are importable and were used directly.
 
 ## What the CADT / DataLayer research established
 (from Chia's DataLayer RPC/CLI docs and the CADT v2 guide; read through summarising fetches, so verify before relying on details)
@@ -35,8 +43,8 @@ Consensus facts (balances, payments) and attestations stay separate: records nev
 the named key said it, not that work happened.
 
 ## Gaps
-- Integration with real DataLayer: store creation and ownership, mapping our Merkle proofs to DataLayer's (ours has the same shape, not the same hashing),
-  publishing, subscription and mirrors. Needs a running node; best done as an adapter after the format is agreed with the community.
+- Running the DataLayer service itself (RPC, subscriptions, mirrors, file servers) against a node. The in-memory `RecordStore` in records.py is a stand-in used by
+  unit tests; `datalayer.py` is the real path.
 - Independent registries: nothing yet defines how communities list or trust each other's stores (CADT's governance-store idea is the likely model).
 - Linking records to payments (an agreement settled by payment X) is by convention only; consensus does not check it.
 - Privacy: committed data is publicly visible; records here contain no personal data by design, but terms free text could.
