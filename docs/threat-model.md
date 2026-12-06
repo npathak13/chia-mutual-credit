@@ -76,6 +76,13 @@ Residual: a colluding quorum can still mint up to MAX_BATCH x MAX_CREDIT per WT 
 | after quorum revocation: slots, freeze, execute | all rejected, immediately |
 Not tested: contention starvation of the governance coin; a malicious or mistaken root (the quorum must audit a batch before signing).
 
+## Reorganisation (test_reorg.py)
+Simulated with SpendSim's `rewind`, which also clears the mempool. After a rewind past a payment: the indexer reports the original state on the original
+coins; the original bundle can be mined again because its inputs are unspent again; and if a conflicting payment is mined in the new history instead, the
+original bundle is rejected and the indexer shows only the winning history. Limits: this models one rewind of one block, not competing forks or fee
+dynamics. Repeated rewinds hit a reward-coin bookkeeping error inside the simulator, so deeper reorgs were not tested. Applications must treat a payment as
+final only after enough confirmations, because balances change when a block is undone.
+
 ## Threshold raise (test_governance_raise.py)
 Rejected: fewer than THRESHOLD+1 signers, more than THRESHOLD+1, a bad signature among them, and a raise beyond the number of keys. Accepted: THRESHOLD+1
 signers raise the threshold immediately and cancel a pending rekey; afterwards the old threshold no longer suffices. It does NOT stop an attacker who already
