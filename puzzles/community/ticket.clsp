@@ -13,7 +13,7 @@
                      (GOV_ID GOV_MOD GCFG_HASH MAX_CREDIT))
     (list
       (list 70 OWN_ID)                      ;; ASSERT_MY_COIN_ID binds TPARENT
-      (list 67 18 (th (list "mc/enroll/v3" ID PK FLOOR CEIL EXPIRY))  ;; governance approval
+      (list 67 16 (th (list "mc/enroll/v3" ID PK FLOOR CEIL EXPIRY))  ;; governance approval
         (gov-full-hash TOP LAUNCHER GOV_ID GOV_MOD GCFG_HASH PKS THRESHOLD PENDING))
       (list 51 LAUNCHER 1)                  ;; CREATE_COIN the launcher
       (list 61 (sha256 ID                   ;; ASSERT_COIN_ANNOUNCEMENT: launcher must create

@@ -1,22 +1,29 @@
-;; Community governance singleton (inner puzzle): an m-of-n BLS multisig that approves
-;; membership actions and can rekey itself. Pattern adapted from Chia's prefarm custody
-;; (internal-custody): m-of-n signatures, timelocks measured from the last action, a
-;; rekey that must wait out a clawback window, completion by anyone.
+;; Community governance singleton (inner puzzle). Two kinds of authority:
+;;  * the offline quorum (m-of-n BLS, prefarm pattern): approves arbitrary messages, rekeys, signs the
+;;    Merkle root of PRE-AUTHORIZED approvals, and sets/revokes the two limited keys;
+;;  * execution authority that is NOT discretionary: anyone may execute a pre-authorized approval
+;;    (inclusion proof, no signature); a delegate key may only assign pre-minted enrollment slots to
+;;    member keys; a freeze key may only shorten an account's expiry.
+;; All approvals are CHIP-25 messages (mode 16: receiver checks the sender's puzzle hash) whose
+;; content binds the exact target and its current state, so each is single-use and cannot be replayed.
 ;;
-;; Curried: (SELF GCFG PKS THRESHOLD PENDING)
-;;   GCFG    = (WT RT RC SLACK MAX_BATCH): block heights for approval spacing, rekey spacing,
-;;             rekey clawback window, tolerance for the signer-supplied current height;
-;;             MAX_BATCH caps the approvals in one governance spend (bounds what a quorum can
-;;             mint or change per WT window)
-;;   PKS     = n distinct 48-byte public keys;  THRESHOLD = signatures required (1 <= THRESHOLD <= n)
-;;   PENDING = () or (NEW_PKS NEW_M READY_HEIGHT)
-;; Solution: (ACTION ARG1 ARG2 ARG3 ARG4)
-;;   0 approve : ARG1=SIGNERS ARG2=APPROVALS, each approval = (TARGET_PUZZLE_HASH MESSAGE)
-;;   1 rekey   : ARG1=SIGNERS ARG2=NEW_PKS ARG3=NEW_M ARG4=NOW
-;;   2 clawback: ARG1=SIGNERS (cancels a pending rekey)
-;;   3 complete: no arguments; anyone, once READY_HEIGHT is reached
-;; SIGNERS must be exactly THRESHOLD keys, a subsequence of PKS (so no key can be counted twice).
-(mod (SELF GCFG PKS THRESHOLD PENDING ACTION ARG1 ARG2 ARG3 ARG4)
+;; Curried: (SELF GCFG PKS THRESHOLD STATE)
+;;   GCFG  = (WT RT RC SLACK MAX_BATCH)    STATE = (PENDING ROOT DELEGATE FREEZER)
+;;   PENDING = () or (NEW_PKS NEW_THRESHOLD READY_HEIGHT);  ROOT = () or 32-byte Merkle root;
+;;   DELEGATE / FREEZER = () or a 48-byte public key.
+;; Actions (ARG1..ARG4):
+;;   0 approve   quorum   ARG1=SIGNERS ARG2=MESSAGES (list of 32-byte messages)
+;;   1 rekey     quorum   ARG1=SIGNERS ARG2=NEW_PKS ARG3=NEW_THRESHOLD ARG4=NOW
+;;   2 clawback  quorum   ARG1=SIGNERS
+;;   3 complete  anyone   (after READY_HEIGHT)
+;;   4 set-auth  quorum   ARG1=SIGNERS ARG2=NEW_ROOT ARG3=NEW_DELEGATE ARG4=NEW_FREEZER (no spacing: revocation is immediate)
+;;   5 execute   anyone   ARG1=ENTRIES, entry = (MESSAGE PROOF): emit pre-authorized messages
+;;   6 slots     delegate ARG1=ENTRIES, entry = (ID FLOOR CEIL EXPIRY PK PROOF), ARG2=DELEGATE_SIGNED (the signature is over ENTRIES)
+;;   7 freeze    freezer  ARG1=ENTRIES, entry = (ID OLD_EXPIRY)
+;; PROOF = list of (SIDE SIBLING), leaf to root; SIDE 1 means the sibling is on the left.
+;; Leaf hash = sha256(1, leaf), node hash = sha256(2, left, right). Message leaves are the message itself;
+;; slot leaves are the tree hash of ("slot" ID FLOOR CEIL EXPIRY).
+(mod (SELF GCFG PKS THRESHOLD STATE ACTION ARG1 ARG2 ARG3 ARG4)
   (include hashes.clib)
 
   (defun count (ITEMS) (if ITEMS (+ 1 (count (r ITEMS))) 0))
@@ -40,57 +47,141 @@
   (defun valid-keyset (NEW_KEYS NEW_THRESHOLD)
     (all (> NEW_THRESHOLD 0) (not (> NEW_THRESHOLD (count NEW_KEYS)))
          (distinct NEW_KEYS) (all-keys NEW_KEYS)))
+  (defun optional-key (KEY) (any (not KEY) (= (strlen KEY) 48)))
+  (defun batch-ok (ENTRIES GCFG)
+    (all (> (count ENTRIES) 0) (not (> (count ENTRIES) (f (r (r (r (r GCFG)))))))))
+
+  (defun pending-of (STATE) (f STATE))
+  (defun root-of (STATE) (f (r STATE)))
+  (defun delegate-of (STATE) (f (r (r STATE))))
+  (defun freezer-of (STATE) (f (r (r (r STATE)))))
+  (defun with-pending (STATE NEW_PENDING)
+    (list NEW_PENDING (root-of STATE) (delegate-of STATE) (freezer-of STATE)))
 
   (defun signatures (SIGNERS MSG)
     (if SIGNERS (c (list 50 (f SIGNERS) MSG) (signatures (r SIGNERS) MSG)) ()))
-  (defun messages (APPROVALS)
-    (if APPROVALS
-      (c (list 66 18 (f (r (f APPROVALS))) (f (f APPROVALS))) (messages (r APPROVALS)))
-      ()))
-  (defun successor (SELF GCFG KEYS THRESHOLD PENDING_NEXT)
-    (list 51 (curry-hash SELF (list (ah SELF) (th GCFG) (th KEYS) (ah THRESHOLD) (th PENDING_NEXT))) 1))
+  (defun send (MSG) (list 66 16 MSG))
+  (defun successor (SELF GCFG KEYS THRESHOLD STATE_NEXT)
+    (list 51 (curry-hash SELF (list (ah SELF) (th GCFG) (th KEYS) (ah THRESHOLD) (th STATE_NEXT))) 1))
+  (defun keep (SELF GCFG PKS THRESHOLD STATE) (successor SELF GCFG PKS THRESHOLD STATE))
 
-  (defun approve (SELF GCFG PKS THRESHOLD PENDING SIGNERS APPROVALS)
-    (if (all (authorized PKS THRESHOLD SIGNERS) (> (count APPROVALS) 0)
-             (not (> (count APPROVALS) (f (r (r (r (r GCFG))))))))
+  (defun climb (HASH PROOF)
+    (if PROOF
+      (climb (if (f (f PROOF))
+               (ph (f (r (f PROOF))) HASH)
+               (ph HASH (f (r (f PROOF)))))
+             (r PROOF))
+      HASH))
+
+  ;; 0: quorum approves arbitrary messages
+  (defun approve (SELF GCFG PKS THRESHOLD STATE SIGNERS MESSAGES)
+    (if (all (authorized PKS THRESHOLD SIGNERS) (batch-ok MESSAGES GCFG))
       (c (list 73 1)
-        (c (list 82 (f GCFG))                      ;; ASSERT_HEIGHT_RELATIVE: spacing since last action
-          (c (successor SELF GCFG PKS THRESHOLD PENDING)
-            (cat (signatures SIGNERS (th (list "gov/approve" APPROVALS)))
-                 (messages APPROVALS)))))
+        (c (list 82 (f GCFG))
+          (c (keep SELF GCFG PKS THRESHOLD STATE)
+            (cat (signatures SIGNERS (th (list "gov/approve" MESSAGES)))
+                 (map-send MESSAGES)))))
       (x)))
+  (defun map-send (MESSAGES)
+    (if MESSAGES (c (send (f MESSAGES)) (map-send (r MESSAGES))) ()))
 
-  (defun start-rekey (SELF GCFG PKS THRESHOLD PENDING SIGNERS NEW_PKS NEW_M NOW)
-    (if (all (not PENDING) (authorized PKS THRESHOLD SIGNERS) (valid-keyset NEW_PKS NEW_M))
+  ;; 1-3: rekey lifecycle (as before; only the PENDING part of STATE changes)
+  (defun start-rekey (SELF GCFG PKS THRESHOLD STATE SIGNERS NEW_PKS NEW_THRESHOLD NOW)
+    (if (all (not (pending-of STATE)) (authorized PKS THRESHOLD SIGNERS)
+             (valid-keyset NEW_PKS NEW_THRESHOLD))
       (c (list 73 1)
         (c (list 82 (f (r GCFG)))
-          (c (list 83 NOW)                         ;; NOW is within SLACK of the real height
+          (c (list 83 NOW)
             (c (list 87 (+ NOW (f (r (r (r GCFG))))))
               (c (successor SELF GCFG PKS THRESHOLD
-                    (list NEW_PKS NEW_M (+ NOW (f (r (r GCFG))))))
-                (signatures SIGNERS (th (list "gov/rekey" NEW_PKS NEW_M NOW))))))))
+                    (with-pending STATE (list NEW_PKS NEW_THRESHOLD (+ NOW (f (r (r GCFG)))))))
+                (signatures SIGNERS (th (list "gov/rekey" NEW_PKS NEW_THRESHOLD NOW))))))))
+      (x)))
+  (defun clawback (SELF GCFG PKS THRESHOLD STATE SIGNERS)
+    (if (all (pending-of STATE) (authorized PKS THRESHOLD SIGNERS))
+      (c (list 73 1)
+        (c (successor SELF GCFG PKS THRESHOLD (with-pending STATE ()))
+          (signatures SIGNERS (th (list "gov/clawback" (pending-of STATE))))))
+      (x)))
+  (defun complete (SELF GCFG STATE)
+    (if (pending-of STATE)
+      (c (list 73 1)
+        (c (list 83 (f (r (r (pending-of STATE)))))
+          (list (successor SELF GCFG (f (pending-of STATE)) (f (r (pending-of STATE)))
+                  (with-pending STATE ())))))
       (x)))
 
-  (defun clawback (SELF GCFG PKS THRESHOLD PENDING SIGNERS)
-    (if (all PENDING (authorized PKS THRESHOLD SIGNERS))
+  ;; 4: quorum sets the pre-authorization root and the two limited keys (immediate; also the revocation path)
+  (defun set-auth (SELF GCFG PKS THRESHOLD STATE SIGNERS NEW_ROOT NEW_DELEGATE NEW_FREEZER)
+    (if (all (authorized PKS THRESHOLD SIGNERS)
+             (any (not NEW_ROOT) (= (strlen NEW_ROOT) 32))
+             (optional-key NEW_DELEGATE) (optional-key NEW_FREEZER))
       (c (list 73 1)
-        (c (successor SELF GCFG PKS THRESHOLD ())
-          (signatures SIGNERS (th (list "gov/clawback" PENDING)))))
+        (c (successor SELF GCFG PKS THRESHOLD
+              (list (pending-of STATE) NEW_ROOT NEW_DELEGATE NEW_FREEZER))
+          (signatures SIGNERS (th (list "gov/set-auth" NEW_ROOT NEW_DELEGATE NEW_FREEZER)))))
       (x)))
 
-  (defun complete (SELF GCFG PENDING)
-    (if PENDING
+  ;; 5: anyone executes pre-authorized messages (no signature; inclusion proof only)
+  (defun execute-msgs (ENTRIES ROOT)
+    (if ENTRIES
+      (if (= (climb (ah (f (f ENTRIES))) (f (r (f ENTRIES)))) ROOT)
+        (c (send (f (f ENTRIES))) (execute-msgs (r ENTRIES) ROOT))
+        (x))
+      ()))
+  (defun execute (SELF GCFG PKS THRESHOLD STATE ENTRIES)
+    (if (all (root-of STATE) (batch-ok ENTRIES GCFG))
       (c (list 73 1)
-        (c (list 83 (f (r (r PENDING))))
-          (list (successor SELF GCFG (f PENDING) (f (r PENDING)) ()))))
+        (c (keep SELF GCFG PKS THRESHOLD STATE)
+          (execute-msgs ENTRIES (root-of STATE))))
+      (x)))
+
+  ;; 6: the delegate assigns pre-minted slots to member keys; it cannot change a slot's terms
+  (defun slot-msgs (ENTRIES ROOT)
+    (if ENTRIES
+      (slot-one (f ENTRIES) (r ENTRIES) ROOT)
+      ()))
+  (defun slot-one ((ID FLOOR CEIL EXPIRY PK PROOF) REST ROOT)
+    (if (all (= (strlen PK) 48)
+             (= (climb (ah (th (list "slot" ID FLOOR CEIL EXPIRY))) PROOF) ROOT))
+      (c (send (th (list "mc/enroll/v3" ID PK FLOOR CEIL EXPIRY))) (slot-msgs REST ROOT))
+      (x)))
+  (defun slots (SELF GCFG PKS THRESHOLD STATE ENTRIES)
+    (if (all (root-of STATE) (delegate-of STATE) (batch-ok ENTRIES GCFG))
+      (c (list 73 1)
+        (c (keep SELF GCFG PKS THRESHOLD STATE)
+          (c (list 50 (delegate-of STATE) (th (list "gov/slots" ENTRIES)))
+            (slot-msgs ENTRIES (root-of STATE)))))
+      (x)))
+
+  ;; 7: the freeze key can only shorten an expiry (the receiver fixes the new expiry to 1)
+  (defun freeze-msgs (ENTRIES)
+    (if ENTRIES
+      (c (send (th (list "mc/freeze/v3" (f (f ENTRIES)) (f (r (f ENTRIES))))))
+         (freeze-msgs (r ENTRIES)))
+      ()))
+  (defun freeze (SELF GCFG PKS THRESHOLD STATE ENTRIES)
+    (if (all (freezer-of STATE) (batch-ok ENTRIES GCFG))
+      (c (list 73 1)
+        (c (keep SELF GCFG PKS THRESHOLD STATE)
+          (c (list 50 (freezer-of STATE) (th (list "gov/freeze" ENTRIES)))
+            (freeze-msgs ENTRIES))))
       (x)))
 
   (if (= ACTION 0)
-    (approve SELF GCFG PKS THRESHOLD PENDING ARG1 ARG2)
+    (approve SELF GCFG PKS THRESHOLD STATE ARG1 ARG2)
     (if (= ACTION 1)
-      (start-rekey SELF GCFG PKS THRESHOLD PENDING ARG1 ARG2 ARG3 ARG4)
+      (start-rekey SELF GCFG PKS THRESHOLD STATE ARG1 ARG2 ARG3 ARG4)
       (if (= ACTION 2)
-        (clawback SELF GCFG PKS THRESHOLD PENDING ARG1)
+        (clawback SELF GCFG PKS THRESHOLD STATE ARG1)
         (if (= ACTION 3)
-          (complete SELF GCFG PENDING)
-          (x))))))
+          (complete SELF GCFG STATE)
+          (if (= ACTION 4)
+            (set-auth SELF GCFG PKS THRESHOLD STATE ARG1 ARG2 ARG3 ARG4)
+            (if (= ACTION 5)
+              (execute SELF GCFG PKS THRESHOLD STATE ARG1)
+              (if (= ACTION 6)
+                (slots SELF GCFG PKS THRESHOLD STATE ARG1)
+                (if (= ACTION 7)
+                  (freeze SELF GCFG PKS THRESHOLD STATE ARG1)
+                  (x))))))))))
