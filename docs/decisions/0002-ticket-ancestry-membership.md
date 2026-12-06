@@ -19,20 +19,24 @@ community settled at most one payment per block, and every payment's cost grew w
   with genuine code fails its own ancestry check.
 - Only the two accounts are spent. Disjoint pairs settle in the same block (tested).
 
-## Revocation and freshness
-Chia has no read-only state, so an account cannot check a live revocation list without spending a
-shared coin (the bottleneck we removed). Instead membership is a short-lived credential:
+## Revocation and freshness (corrected after adversarial review)
+Chia has no read-only state, so an account cannot consult a live revocation list without spending a
+shared coin (the bottleneck we removed). Membership is instead an expiring credential:
 - each account carries an `EXPIRY` height, enforced with ASSERT_BEFORE_HEIGHT_ABSOLUTE on every payment
-  (so an expired account cannot pay *or be paid*);
-- renewal is a spend signed by the admin (AGG_SIG_ME, bound to that coin);
-- revocation = the admin declines to renew. Staleness window = one epoch.
+  (an expired account can neither pay nor be paid);
+- renewal is a spend of the account signed by the admin only (AGG_SIG_ME, bound to that coin).
+- **Consequence (tested, X7): the admin can freeze any account immediately** by submitting a renewal
+  to a past height, and can re-enable it the same way. The owner cannot self-unfreeze. Balances are never
+  altered by this. So revocation is instant and unilateral, not epoch-delayed as first documented;
+  the epoch only bounds how long an *un-renewed* member stays active if the admin does nothing.
 - Ancestry proofs never go stale; only the expiry does.
 
 ## Security assumptions / known gaps
 - The admin key is a single point of trust for who may join. Any ticket-holder spend needs its
   signature, but a compromised admin key can mint members. Future: admin as a multisig/singleton.
-- No immediate revocation; there is a window of up to one epoch. Expired accounts' balances are frozen
-  (not forfeited) until renewed. Governance of that case is Milestone 4.
+- The admin can freeze/unfreeze any account instantly (censorship power) but cannot move or change a
+  balance. Frozen balances are not forfeited. Making this power accountable (multisig, timelock, appeal)
+  is a governance question for Milestone 4.
 - Contention remains *per account*: one account can be in one payment per block (tested).
 - A payer needs the payee's current public state (pk, limits, expiry, balance) off-chain; wrong state
   fails safely (message mismatch) but discovery/indexing is not built.

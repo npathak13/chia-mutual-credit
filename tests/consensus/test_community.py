@@ -62,6 +62,7 @@ async def main():
     def peer_tuple(a, balance=None):
         return [a.id, a.pk, FLOOR, CEIL, a.expiry, a.balance if balance is None else balance]
 
+    costs, last_ok = {}, []
     async with sim_and_client(defaults=constants) as (sim, client):
         for _ in range(14):
             await sim.farm_block(funding.get_tree_hash())
@@ -72,9 +73,14 @@ async def main():
 
         async def push(spends, sigs=(), ok=True, expect=None, label=""):
             sig = AugSchemeMPL.aggregate(list(sigs)) if sigs else G2Element()
-            status, error = await client.push_tx(SpendBundle(spends, sig))
+            bundle = SpendBundle(spends, sig)
+            status, error = await client.push_tx(bundle)
             if ok:
                 assert error is None and status.name == "SUCCESS", (label, status, error)
+                item = sim.mempool_manager.get_mempool_item(bundle.name())
+                if item is not None:
+                    costs.setdefault(" ".join(label.split()[:2]) or "(funding)", int(item.cost))
+                last_ok.append(bundle)
             else:
                 assert status.name != "SUCCESS", (label, "attack was accepted")
                 name = error.name if error else status.name
@@ -311,6 +317,105 @@ async def main():
         await trade(erin, alice, 3)
         assert sum(x.balance for x in accounts) == 0
         print("PASS stateless multilateral settlement:", [x.balance for x in accounts])
+
+        # ======================= adversarial review (trust model) =======================
+        print("--- adversarial review ---")
+        PUZ = {"ASSERT_MY_PUZZLEHASH_FAILED"}  # local check; no longer relies on peers pinning
+
+        # X1: genuine code, inner ID claims a REAL member's ID (so ancestry check passes with
+        # the real member's TPARENT) but the singleton launcher is the attacker's, +100 balance.
+        xfund = next(fund_iter)
+        xl = st.generate_launcher_coin(xfund, ONE).name()
+        x_inner = inner(alice.id, bytes(rogue_sk.get_g1()), FAR, 100)
+        xconds, xls = st.launch_conditions_and_coinsol(xfund, x_inner, [], ONE)
+        xconds.append(Program.to([51, funding.get_tree_hash(), int(xfund.amount) - 1]))
+        await push([make_spend(xfund, funding, Program.to(xconds)), xls])
+        await farm()
+        x_full = full_puzzle(xl, x_inner)
+        x_coin = Coin(xl, x_full.get_tree_hash(), ONE)
+        x_peer = [alice.id, bytes(rogue_sk.get_g1()), FLOOR, CEIL, FAR, 100]
+        for payee, pid_view, label in [(bob, x_peer, "claimed-state"), (bob, peer_tuple(alice), "real-alice-state")]:
+            sol = [0, 5, peer_tuple(payee), alice.tparent]
+            xcs = make_spend(x_coin, x_full, st.solution_for_singleton(
+                st.lineage_proof_for_coinsol(xls), ONE, Program.to(sol)))
+            xsig = sign(x_coin, rogue_sk, [b"mc/v3", alice.id, payee.id, 5])
+            ccs = make_spend(payee.coin, full_puzzle(payee.id, acct_inner(payee)),
+                             st.solution_for_singleton(payee.lineage, ONE,
+                                                       Program.to([1, 5, pid_view, payee.tparent])))
+            csig = sign(payee.coin, payee.sk, [b"mc/v3", alice.id, payee.id, 5])
+            await push([xcs, ccs], [xsig, csig], ok=False, expect=PUZ, label="X1 " + label)
+            print("PASS X1 inner-ID/launcher mismatch cannot trade:", label)
+
+        # X2: ancestry proof of the wrong length (domain-separation / boundary-shift probe)
+        for tp, label in [(alice.tparent + b"\x00", "33-byte"), (alice.tparent[:-1], "31-byte"), (b"", "empty")]:
+            d, ds = side(alice, 0, 5, charlie, tparent=tp)
+            c, cs_ = side(charlie, 1, 5, alice)
+            await push([d, c], [ds, cs_], ok=False, expect={"GENERATOR_RUNTIME_ERROR"}, label="X2 " + label)
+            print("PASS X2 wrong-length ancestry proof rejected:", label)
+
+        # X3: both sides debit / both sides credit
+        for role, label in [(0, "both-debit"), (1, "both-credit")]:
+            a_, as_ = side(alice, role, 5, charlie)
+            c_, cs2 = side(charlie, role, 5, alice)
+            await push([a_, c_], [as_, cs2], ok=False, expect=MSG, label="X3 " + label)
+            print("PASS X3", label, "rejected")
+
+        # X4: amount edge cases and non-canonical encodings
+        for amt, label in [(2 ** 63, "2^63"), (2 ** 64 + 5, "2^64+5"), (-(2 ** 63), "-2^63")]:
+            await trade(alice, charlie, amt, "amount-" + label, RT)
+        d, ds = side(alice, 0, 5, charlie)
+        c, cs_ = side(charlie, 1, b"\x00\x05", alice)
+        await push([d, c], [ds, cs_], ok=False, expect=MSG, label="X4 noncanonical")
+        print("PASS X4 non-canonical amount encoding on one side rejected")
+
+        # X5: admin's signature replayed onto a different ticket
+        t_a, t_b = await new_ticket(), await new_ticket()
+        pk6 = bytes(keys[6].get_g1())
+        def enroll_parts(ticket):
+            g0 = inner(b"", pk6, FAR, 0)
+            _, ls0 = st.launch_conditions_and_coinsol(ticket, g0, [], ONE)
+            i = ls0.coin.name()
+            g = inner(i, pk6, FAR, 0)
+            _, ls1 = st.launch_conditions_and_coinsol(ticket, g, [], ONE)
+            ts = make_spend(ticket, ticket_puzzle, Program.to([ticket.parent_coin_info, pk6, FLOOR, CEIL, FAR]))
+            return i, ls1, ts
+        ia, lsa, tsa = enroll_parts(t_a)
+        ib, lsb, tsb = enroll_parts(t_b)
+        sig_a = sign(t_a, admin, [b"mc/enroll/v3", ia, pk6, FLOOR, CEIL, FAR])
+        await push([tsb, lsb], [sig_a], ok=False, expect={"BAD_AGGREGATE_SIGNATURE"}, label="X5 sig-replay")
+        print("PASS X5 admin signature for ticket A cannot enroll via ticket B")
+
+        # X6: replay a previously accepted bundle
+        await push(list(last_ok[-3].coin_spends), [], ok=False, label="X6 replay")
+        print("PASS X6 replay of an accepted bundle rejected")
+
+        # X7: admin powers and limits. The admin CAN freeze any account instantly (renewal to a past
+        # expiry needs only the admin's signature) and re-enable it, but cannot move balances.
+        d, ds = side(charlie, 0, 1, alice, signer=admin)
+        c, cs_ = side(alice, 1, 1, charlie)
+        await push([d, c], [ds, cs_], ok=False, expect={"BAD_AGGREGATE_SIGNATURE"}, label="X7 admin-debit")
+        print("PASS X7a admin cannot debit an account without the owner's key")
+        before = charlie.balance
+        cs, sig = await renew(charlie, 1, admin)
+        await push([cs], [sig], label="X7 freeze")
+        await farm()
+        await advance(charlie, cs, 0, 1)
+        assert charlie.balance == before
+        await trade(charlie, alice, 1, "frozen-payer", {"ASSERT_BEFORE_HEIGHT_ABSOLUTE_FAILED"})
+        await trade(alice, charlie, 1, "frozen-payee", {"ASSERT_BEFORE_HEIGHT_ABSOLUTE_FAILED"})
+        cs, sig = await renew(charlie, FAR, charlie.sk)
+        await push([cs], [sig], ok=False, expect={"BAD_AGGREGATE_SIGNATURE"}, label="X7 self-unfreeze")
+        print("PASS X7b admin froze charlie instantly (balance untouched); owner cannot self-unfreeze")
+        cs, sig = await renew(charlie, FAR, admin)
+        await push([cs], [sig], label="X7 unfreeze")
+        await farm()
+        await advance(charlie, cs, 0, FAR)
+        await trade(charlie, alice, 1)
+        assert sum(x.balance for x in accounts) == 0
+        print("PASS X7c admin re-enabled charlie; conservation holds", [x.balance for x in accounts])
+        print("BUNDLE COST (mempool item cost):")
+        for k, v in costs.items():
+            print(f"   {k:28s} {v:>12,}")
 
 
 def test_community_consensus():

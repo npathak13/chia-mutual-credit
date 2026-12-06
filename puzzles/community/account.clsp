@@ -15,8 +15,15 @@
   (include hashes.clib)
   (include account-hash.clib)
 
-  (defun authentic (ID TPARENT (TOP LAUNCHER TICKET ADMIN))
-    (= ID (sha256 (sha256 TPARENT TICKET 1) LAUNCHER 1)))
+  ;; Raises unless (1) ID derives from an enrollment ticket (TPARENT must be exactly 32 bytes so
+  ;; the concatenated preimage cannot shift field boundaries) and (2) this coin really is the
+  ;; singleton whose launcher is ID (ASSERT_MY_PUZZLE_HASH), so the curried ID cannot claim
+  ;; another member's identity. Returns that assertion as the first condition.
+  (defun guard (SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL TPARENT (TOP LAUNCHER TICKET ADMIN))
+    (if (all (= (strlen TPARENT) 32)
+             (= ID (sha256 (sha256 TPARENT TICKET 1) LAUNCHER 1)))
+      (list 72 (full-hash TOP LAUNCHER ID (inner-hash SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL)))
+      (x)))
 
   (defun pay-message (PAYER PAYEE AMOUNT)
     (th (list "mc/v3" PAYER PAYEE AMOUNT)))
@@ -49,10 +56,9 @@
         (list 51 (inner-hash SELF CONFIG ID PK FLOOR CEIL NEW_EXPIRY BAL) 1))
       (x)))
 
-  (if (authentic ID TPARENT CONFIG)
+  (c (guard SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL TPARENT CONFIG)
     (if (= ROLE 2)
       (renew SELF CONFIG ID PK FLOOR CEIL BAL ARG CONFIG)
       (if (any (= ROLE 0) (= ROLE 1))
         (payment SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL ROLE ARG PEER CONFIG)
-        (x)))
-    (x)))
+        (x)))))
