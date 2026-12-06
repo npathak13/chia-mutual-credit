@@ -13,7 +13,7 @@ src/mutual_credit/harness.py  shared SpendSim helpers (compile, fork-activated c
 tests/model/                  pure-Python reference model + puzzle lint (NOT consensus evidence)
 tests/consensus/              Chia SpendSim tests (source of truth), incl. adversarial cases
 docs/decisions/               architecture decision records
-docs_v1_README.md, docs_v2_README.md   original prototype design notes (to be merged)
+docs/proof-of-concept-v1.md  what v1 demonstrates; docs/v1-*, v2-* are the original design notes
 ```
 
 ## Setup / run
