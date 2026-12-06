@@ -2,15 +2,7 @@
 ;; CONFIG = (TOP_HASH LAUNCHER_HASH ID_A ID_B PK_A PK_B FLOOR_A CEIL_A FLOOR_B CEIL_B)
 ;; SIDE: 0=A, 1=B. ROLE: 0=debit, 1=credit. Both sides sign.
 (mod (SELF CONFIG SIDE BALANCE ROLE AMOUNT PEER_BALANCE)
-  (defun ah (X) (sha256 1 X))
-  (defun ph (L R) (sha256 2 L R))
-  (defun th (X) (if (l X) (ph (th (f X)) (th (r X))) (ah X)))
-  (defun cons-env (ARGS)
-    (if ARGS
-      (ph (ah 4) (ph (ph (ah 1) (f ARGS)) (ph (cons-env (r ARGS)) (ah ()))))
-      (ah 1)))
-  (defun curry-hash (MOD ARGS)
-    (ph (ah 2) (ph (ph (ah 1) MOD) (ph (cons-env ARGS) (ah ())))))
+  (include hashes.clib)
   (defun inner-hash (SELF CONFIG SIDE BAL)
     (curry-hash SELF (list (ah SELF) (th CONFIG) (ah SIDE) (ah BAL))))
   (defun full-hash (SELF CONFIG SIDE BAL TOP LAUNCHER ID)

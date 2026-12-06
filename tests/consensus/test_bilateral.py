@@ -11,7 +11,7 @@ from chia.types.coin_spend import make_spend
 from chia.consensus.default_constants import DEFAULT_CONSTANTS
 from chia._tests.util.spend_sim import sim_and_client
 from chia.wallet.puzzles import singleton_top_layer_v1_1 as st
-from clvm_tools_rs import compile_clvm
+from mutual_credit.harness import compile_puzzle, sim_constants
 
 ONE = uint64(1)
 
@@ -25,16 +25,8 @@ class Account:
     sk: object
 
 async def main():
-    with TemporaryDirectory() as tmp:
-        out = Path(tmp) / 'account.hex'
-        compile_clvm(str(Path(__file__).with_name('account.clsp')), str(out), [])
-        mod = Program.from_bytes(bytes.fromhex(out.read_text()))
-    # Activate fork-dependent conditions on the lightweight test chain.
-    overrides = {name: uint32(0) for name in (
-        'HARD_FORK_HEIGHT', 'SOFT_FORK6_HEIGHT', 'SOFT_FORK7_HEIGHT',
-        'SOFT_FORK8_HEIGHT', 'SOFT_FORK9_HEIGHT', 'HARD_FORK2_HEIGHT',
-    ) if hasattr(DEFAULT_CONSTANTS, name)}
-    constants = DEFAULT_CONSTANTS.replace(**overrides)
+    mod = compile_puzzle('bilateral/account.clsp')
+    constants = sim_constants()
     keys = [AugSchemeMPL.key_gen(bytes([i])*32) for i in (1, 2)]
     funding = Program.to(1)  # anyone-can-spend, simulator only
     async with sim_and_client(defaults=constants) as (sim, client):
@@ -108,4 +100,8 @@ async def main():
         await trade(0, 1, False)
 
 if __name__ == '__main__':
+    asyncio.run(main())
+
+
+def test_bilateral_consensus():
     asyncio.run(main())

@@ -53,6 +53,19 @@ class Tests(unittest.TestCase):
         self.assertEqual((a.balance,b.balance),(-30,30))
         b,a=trade(b,a,20)
         self.assertEqual((a.balance,b.balance),(-10,10))
+    def test_multilateral(self):
+        a,b,c=Account(),Account(),Account()
+        b,a=trade(b,a,30)
+        a,c=trade(a,c,20)
+        self.assertEqual((a.balance,b.balance,c.balance),(10,-30,20))
+    def test_random_multilateral(self):
+        rng=Random(4321); accounts=[Account() for _ in range(30)]
+        for _ in range(10000):
+            i,j=rng.sample(range(len(accounts)),2)
+            try: accounts[i],accounts[j]=trade(accounts[i],accounts[j],rng.randint(1,200))
+            except ValueError: pass
+            self.assertEqual(sum(a.balance for a in accounts),0)
+            self.assertTrue(all(-100<=a.balance<=100 for a in accounts))
     def test_bounds(self):
         a,b=trade(Account(),Account(),100)
         self.assertRaises(ValueError,trade,a,b,1)

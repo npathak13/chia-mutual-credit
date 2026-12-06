@@ -1,0 +1,20 @@
+;; CONFIG = (TOP LAUNCHER COMMUNITY_ID COMMUNITY_MOD ADMIN ACCOUNT_MOD)
+(mod (SELF CONFIG ID PK FLOOR CEIL BAL ROLE AMOUNT ROSTER)
+  (include hashes.clib)
+  (defun full (TOP LAUNCHER ID INNER)
+    (curry-hash TOP (list (th (c TOP (c ID LAUNCHER))) INNER)))
+  (defun emit (SELF CONFIG ID PK FLOOR CEIL ROLE AMOUNT ROSTER NEXT
+                (TOP LAUNCHER CID CMOD ADMIN AMOD))
+    (if (all (not (> FLOOR NEXT)) (not (> NEXT CEIL)))
+      (list (list 73 1)
+        (list 50 PK (th (list "mc/v2" CID ID ROLE AMOUNT ROSTER)))
+        (list 67 18 (th (list "mc/v2" CID ID ROLE AMOUNT ROSTER))
+          (full TOP LAUNCHER CID
+            (curry-hash CMOD (list (ah CMOD) (th CONFIG) (th ROSTER)))))
+        (list 51 (curry-hash SELF (list (ah SELF) (th CONFIG) (ah ID)
+          (ah PK) (ah FLOOR) (ah CEIL) (ah NEXT))) 1))
+      (x)))
+  (if (all (> AMOUNT 0) (> 9223372036854775808 AMOUNT) (any (= ROLE 0) (= ROLE 1)))
+    (emit SELF CONFIG ID PK FLOOR CEIL ROLE AMOUNT ROSTER
+      (if ROLE (+ BAL AMOUNT) (- BAL AMOUNT)) CONFIG)
+    (x)))
