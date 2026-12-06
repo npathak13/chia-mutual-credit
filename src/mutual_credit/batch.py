@@ -1,4 +1,4 @@
-"""Build, serialise and audit the quorum's pre-authorised batches (see README, "Pre-approved actions").
+"""Build, serialise and audit the quorum's pre-authorised batches (see docs/how-it-works.md, "Pre-approved actions").
 
 A batch is a list of single-use approvals (renewals, limit changes, enrollment slots). The quorum signs only its
 Merkle root, so before signing they must be able to re-derive the root from a human-readable file and check every

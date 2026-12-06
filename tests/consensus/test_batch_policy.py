@@ -27,7 +27,7 @@ async def main():
             volume[payee.id] += amt
         print("balances", {n: a.balance for n, a in zip("abc", (alice, bob, carol))}, "volume", {k_.hex()[:6]: v for k_, v in volume.items()})
 
-        # 1. a reference policy turns verifiable history into PROPOSED limits (see README, "Credit limits")
+        # 1. a reference policy turns verifiable history into PROPOSED limits (see docs/how-it-works.md, "Credit limits")
         policy = tiers([(0, 50), (60, 250)])      # more verified volume, larger symmetric limit
         proposals = {}
         for a in (alice, bob, carol):

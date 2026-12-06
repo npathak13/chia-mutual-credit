@@ -5,7 +5,7 @@ inner layer holds the root, updated with a -24 metadata-update condition) and th
 (Merkle tree, proofs of inclusion). What is NOT here: a full node, the DataLayer service/RPC, subscriptions, mirrors and
 file servers; those need a running node.
 
-Authenticity of records does not rest on this store (see README, "Records and DataLayer"): records carry their parties' signatures. The store
+Authenticity of records does not rest on this store (see docs/how-it-works.md, "Records and DataLayer"): records carry their parties' signatures. The store
 provides an ordered, publicly verifiable commitment to which records existed at which root.
 """
 from typing import List
