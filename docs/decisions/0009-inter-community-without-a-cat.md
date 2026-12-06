@@ -1,6 +1,6 @@
 # ADR 0009: Inter-community settlement: gateway accounts, and a voucher CAT held only by communities (PROPOSED, not built)
 
-**Status:** proposed. Records the argument so it can be revisited; nothing here is implemented or tested.
+**Status:** proposed. The gateway-only baseline is now implemented (ADR 0010); the voucher CAT is not. Records the argument so it can be revisited; nothing here is implemented or tested.
 
 ## Context
 Milestone 5 needs atomic trades between communities that have their own units. The original brief says: do not introduce

@@ -9,6 +9,19 @@ from pathlib import Path
 
 PUZZLES = Path(__file__).resolve().parents[2] / "puzzles"
 
+def test_no_bare_at_sign_opcode():
+    """A bare literal 64 is ASCII '@', which classic Chialisp reads as the whole environment (a list),
+    so (list 64 X) emits a list as the opcode. Opcode 64 must be written (q . 64)."""
+    bad = []
+    for f in [*PUZZLES.rglob("*.clsp"), *PUZZLES.rglob("*.clib")]:
+        for n, line in enumerate(f.read_text().splitlines(), 1):
+            code = re.sub(r'"[^"]*"', '""', line.split(";;")[0])
+            for m in re.finditer(r"(?<![\w.\-])64(?![\w.\-])", code):
+                if "(q . 64)" not in code:
+                    bad.append(f"{f.relative_to(PUZZLES)}:{n}")
+    assert not bad, "bare 64 (use (q . 64)):\n" + "\n".join(bad)
+
+
 def test_no_single_char_identifiers():
     bad = []
     for f in [*PUZZLES.rglob("*.clsp"), *PUZZLES.rglob("*.clib")]:

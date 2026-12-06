@@ -7,6 +7,9 @@
 ;;   OP 0 renew : ARG = new expiry height
 ;;   OP 1 limits: ARG = (NEW_FLOOR NEW_CEIL); must contain 0 and the balance and stay within MAX_CREDIT
 ;;   OP 2 freeze: no ARG; sets the expiry to 1
+;;   OP 3 linked payment (cross-community leg): ARG = (ROLE AMOUNT PEER LINK); owner-signed, no governance.
+;;        Same rules as a plain payment, plus ASSERT_CONCURRENT_SPEND on the coin LINK, and the owner's
+;;        signature covers LINK so it cannot be stripped. Chaining links across legs makes them all-or-nothing.
 ;; GSTATE = governance state (PKS THRESHOLD STATE). The governance singleton approves by message.
 ;; CONFIG = (TOP LAUNCHER TICKET GOV UPDATE_HASH), GOV = (GOV_ID GOV_MOD GCFG_HASH MAX_CREDIT)
 (mod (SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL OP ARG GSTATE)
@@ -44,10 +47,40 @@
             (list 51 (inner-hash SELF CONFIG ID PK NEW_FLOOR NEW_CEIL EXPIRY BAL) 1))
       (x)))
 
+  ;; OP 3: a payment leg that must be spent in the same block as another coin (LINK). The pairing message
+  ;; is the ordinary payment message, so a linked leg pairs with a plain or linked counterpart alike.
+  (defun linked-finish (SELF CONFIG ID PK FLOOR CEIL EXPIRY ROLE MSG PEER_FULL LINK NEXT)
+    (if (all (not (> FLOOR NEXT)) (not (> NEXT CEIL)))
+      (list (list 73 1)
+            (list 87 EXPIRY)
+            (list 50 PK (th (list MSG LINK)))
+            (list (if ROLE 67 66) 18 MSG PEER_FULL)
+            (list (q . 64) LINK)   ;; ASSERT_CONCURRENT_SPEND; opcode quoted: a bare 64 is the symbol @ (ADR 0001)
+            (list 51 (inner-hash SELF CONFIG ID PK FLOOR CEIL EXPIRY NEXT) 1))
+      (x)))
+  ;; ARG = (ROLE AMOUNT PEER LINK). Taken apart explicitly: the compiler mis-binds destructuring that
+  ;; nests a tuple inside a tuple (see ADR 0001 for the class of problem), so each level is destructured once.
+  (defun linked-pay (SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL ARG CFG)
+    (linked-pay2 SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL
+      (f ARG) (f (r ARG)) (f (r (r ARG))) (f (r (r (r ARG)))) CFG))
+  (defun linked-pay2 (SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL ROLE AMOUNT
+                      (PID PPK PFLOOR PCEIL PEXPIRY PBAL) LINK
+                      (TOP LAUNCHER TICKET GOV UPDATE_HASH))
+    (if (all (any (= ROLE 0) (= ROLE 1)) (> AMOUNT 0) (> 9223372036854775808 AMOUNT)
+             (not (= ID PID)) (= (strlen LINK) 32))
+      (linked-finish SELF CONFIG ID PK FLOOR CEIL EXPIRY ROLE
+        (th (list "mc/v3" (if ROLE PID ID) (if ROLE ID PID) AMOUNT))
+        (full-hash TOP LAUNCHER PID (inner-hash SELF CONFIG PID PPK PFLOOR PCEIL PEXPIRY PBAL))
+        LINK
+        (if ROLE (+ BAL AMOUNT) (- BAL AMOUNT)))
+      (x)))
+
   (if (= OP 0)
     (renew SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL ARG GSTATE)
     (if (= OP 1)
       (set-limits SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL ARG GSTATE CONFIG)
       (if (= OP 2)
         (freeze SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL GSTATE)
-        (x)))))
+        (if (= OP 3)
+          (linked-pay SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL ARG CONFIG)
+          (x))))))

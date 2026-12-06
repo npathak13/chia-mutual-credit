@@ -104,8 +104,11 @@ off-chain; offering a built-in cash-out would turn credit into a redeemable asse
 policy decision for each community rather than something this software should assume. Members never hold the inter-community voucher
 described in section 8; only communities do.
 
-## 8. Settlement between communities (planned, not built)
-The intended mechanism uses what already exists: each community has gateway accounts, and a trade across
+## 8. Settlement between communities (gateway version built; token version not)
+A gateway-account prototype is implemented and tested (`docs/decisions/0010-gateway-inter-community-settlement.md`): one atomic
+bundle moves value between two communities with different units, at about 3x the cost of a local payment. The rest of this section
+describes the token question that remains open.
+The mechanism uses what already exists: each community has gateway accounts, and a trade across
 communities is one atomic bundle (payer to gateway in A, gateway in B to payee), with exchange rates and
 exposure limits set between the communities. **We do not plan to issue a token (a Chia CAT) for this**, because
 it would reintroduce the thing the project exists to avoid: something members must acquire first. The one case

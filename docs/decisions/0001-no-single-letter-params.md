@@ -19,3 +19,11 @@ SEND/RECEIVE_MESSAGE = 66/67) and 88/76/82 (X/L/R) are the dangerous ones here.
 - Negative SpendSim tests print the rejection reason. "Not SUCCESS" alone would have hidden this
   bug, since every attack was "rejected" while the honest path was also broken. Each attack must
   differ from the passing bundle by one change and fail with the expected error class.
+
+## Addendum: more of the same class
+- Literal `64` is ASCII `@`, which classic Chialisp resolves to the whole environment, so `(list 64 X)` produced a LIST as
+  the condition opcode (found when the singleton wrapper failed with "= used on list"). Opcode 64 (ASSERT_CONCURRENT_SPEND)
+  is written `(q . 64)`; `test_no_bare_at_sign_opcode` enforces it.
+- Nested destructuring (a tuple inside a tuple in a defun parameter list) compiled but bound the wrong values. Destructure
+  one level at a time.
+General lesson: inspect the evaluated conditions of every new puzzle path; do not trust that source that reads correctly compiled correctly.
