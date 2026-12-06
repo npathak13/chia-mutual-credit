@@ -55,7 +55,7 @@ This comparison is based on reading the upstream repository (commit `a20bc7d`), 
   Please do not read this as "a replacement"; it is a demonstration of one layer.
 
 ## 5. What has been shown (all in the simulator)
-Counts: 25 automated tests (seven consensus suites); the main consensus run has about 120 checks, many of them attacks that must fail.
+Counts: 28 automated tests (ten consensus suites); the main consensus run has about 120 checks, many of them attacks that must fail.
 Rejections are reported with the network's own error code, so a pass means it failed for the intended reason.
 
 | Property | Evidence |
@@ -82,12 +82,15 @@ Residual risk: a colluding quorum can still enroll members up to the configured 
 (`MAX_CREDIT`) limits the damage and we recommend using one; a no-cap profile exists for compatibility.
 
 ## 7. Limitations and things we have not solved
-- **Simulator only, unaudited.** Not tested: chain reorganisations, fee markets, hostile load, long-running operation.
+- **Simulator only, unaudited.** A one-block reorganisation is tested; competing forks, fee markets, hostile load and long-running operation are not.
 - **Privacy:** an account's balance and keys are visible on the public chain when it is spent. Mutual credit often
   involves sensitive trading information; this design does not hide it.
 - **A member needs a one-mojo carrier coin and, on a busy network, a transaction fee,** so some XCH is needed
   somewhere; a custodial server can supply it, but "no token to acquire" means no community token.
 - **Per-account throughput:** one account can be in one payment per block.
+- **Cost:** a payment costs about 101.6M cost units, a cross-community trade about 300M (two communities) or 478M (three).
+- **Exchange rates** in cross-community trades are agreed off-chain; each leg's signer enforces its own amount, but the payer's signature does not bind what
+  the payee receives.
 - **Governance is real power:** freezing is immediate, and the quorum decides membership; the design bounds and
   makes it visible, not removes it.
 - Production timelocks and caps need real values. A departing member with a negative balance is a community policy matter (section 7b).
@@ -136,7 +139,7 @@ Chia's own DataLayer puzzles and data store; the DataLayer service, subscription
 git clone <this repository> && cd chia-mutual-credit
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements.lock && pip install -e '.[dev]'
-python -m pytest tests -q                                           # 25 tests
+python -m pytest tests -q                                           # 28 tests
 python tests/consensus/test_community.py | grep -E '^PASS|rejected'   # the full run
 python tests/consensus/test_community.py --uncapped | grep -E '^PASS' # no-cap profile
 ```
@@ -145,7 +148,8 @@ Tested with Python 3.14, chia-blockchain 2.7.6, clvm_tools_rs 0.4.0.
 ## 10b. Tests by area
 `test_community.py` (core protocol, governance, pre-authorised spends, limits), `test_intercommunity.py` (gateway trades),
 `test_owner_actions.py` (tighten, close), `test_batch_policy.py` (policy to batch to chain), `test_indexer.py` (state from chain),
-`test_datalayer.py` (records in a real DataLayer store), `test_bilateral.py` (the original baseline), plus model tests for the policies, records and the compiler-trap lint.
+`test_datalayer.py` (records in a real DataLayer store), `test_multihop.py` (three communities, hostile community), `test_governance_raise.py`
+(threshold raise), `test_reorg.py` (undoing blocks), `test_bilateral.py` (the original baseline), plus model tests for the policies, records and the compiler-trap lint.
 
 ## 11. Where to read more
 - `docs/decisions/` ADRs 0001 to 0012: each design decision, with its alternatives and open risks.
