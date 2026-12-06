@@ -19,6 +19,10 @@ The result is a working model of the core rules, tested in the Chia simulator. I
 
 I used to work at Chia Network. I do not work there now. I am not affiliated with Chia Network, and this is not an official Chia project.
 
+## How this was made
+
+I used AI tools to write most of the code, the tests and the documents in this repo. Every claim in the documents has a test or a source link. The documents also list what is not tested. No independent person has audited the code. AI output can copy material from its training data. I did not scan for this. I am responsible for what is published here.
+
 ## The idea in one example
 
 A group of people agrees to trade with each other. Ana cuts Ben's grass. Ana gets 30 units. Ben loses 30 units. A unit is a record of who gave more and who got more. No member must buy units first. The balances of all members always add up to zero.
