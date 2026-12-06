@@ -7,6 +7,9 @@
 ;;   OP 0 renew : ARG = new expiry height
 ;;   OP 1 limits: ARG = (NEW_FLOOR NEW_CEIL); must contain 0 and the balance and stay within MAX_CREDIT
 ;;   OP 2 freeze: no ARG; sets the expiry to 1
+;;   OP 4 tighten: ARG = (NEW_FLOOR NEW_CEIL); OWNER-signed, no governance. May only move the limits toward zero
+;;        and must still contain the balance. Loosening needs governance (OP 1).
+;;   OP 5 close: owner-signed; only at a zero balance. Melts the singleton (the 1-mojo carrier becomes a fee).
 ;;   OP 3 linked payment (cross-community leg): ARG = (ROLE AMOUNT PEER LINK); owner-signed, no governance.
 ;;        Same rules as a plain payment, plus ASSERT_CONCURRENT_SPEND on the coin LINK, and the owner's
 ;;        signature covers LINK so it cannot be stripped. Chaining links across legs makes them all-or-nothing.
@@ -75,6 +78,23 @@
         (if ROLE (+ BAL AMOUNT) (- BAL AMOUNT)))
       (x)))
 
+  ;; OP 4: the owner reduces their own exposure without needing anyone's approval.
+  (defun tighten (SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL (NEW_FLOOR NEW_CEIL))
+    (if (all (not (> FLOOR NEW_FLOOR)) (not (> NEW_FLOOR 0)) (not (> NEW_FLOOR BAL))
+             (not (> NEW_CEIL CEIL)) (not (> 0 NEW_CEIL)) (not (> BAL NEW_CEIL)))
+      (list (list 73 1)
+            (list 50 PK (th (list "mc/tighten/v3" ID FLOOR CEIL NEW_FLOOR NEW_CEIL)))
+            (list 51 (inner-hash SELF CONFIG ID PK NEW_FLOOR NEW_CEIL EXPIRY BAL) 1))
+      (x)))
+
+  ;; OP 5: close at zero. (51 0 -113) is the singleton melt marker; no successor coin is created.
+  (defun close (ID PK BAL)
+    (if (not BAL)
+      (list (list 73 1)
+            (list 50 PK (th (list "mc/close/v3" ID)))
+            (list 51 0 -113))
+      (x)))
+
   (if (= OP 0)
     (renew SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL ARG GSTATE)
     (if (= OP 1)
@@ -83,4 +103,8 @@
         (freeze SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL GSTATE)
         (if (= OP 3)
           (linked-pay SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL ARG CONFIG)
-          (x))))))
+          (if (= OP 4)
+            (tighten SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL ARG)
+            (if (= OP 5)
+              (close ID PK BAL)
+              (x))))))))

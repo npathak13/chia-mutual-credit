@@ -229,3 +229,17 @@ class Community:
         a.coin = Coin(a.coin.name(), self.full(a).get_tree_hash(), ONE)
         rec = await self.env.client.get_coin_record_by_name(a.coin.name())
         assert rec is not None and not rec.spent
+
+    # ---- owner-signed updates (no governance) --------------------------------------
+    def owner_update(self, a, op, arg, msg_tree, signer=None):
+        sol = [2, 0, [self.umod, op, arg, []], a.tparent]
+        cs = make_spend(a.coin, self.full(a), st.solution_for_singleton(a.lineage, ONE, Program.to(sol)))
+        return cs, self.env.sign(a.coin, signer or a.sk, msg_tree)
+
+    async def pay(self, payer, payee, amount, label="pay"):
+        d, ds = self.half(payer, 0, amount, payee)
+        c, cs_ = self.half(payee, 1, amount, payer)
+        await self.env.push([d, c], [ds, cs_], label=label)
+        await self.env.farm()
+        await self.advance(payer, d, -amount)
+        await self.advance(payee, c, +amount)

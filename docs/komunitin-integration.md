@@ -30,9 +30,9 @@ rows below are from the interface docs, not the implementation.
 | `balance()` / `maximumBalance()` | trustline math | read signed balance / ceiling from the current coin's puzzle | trivial once indexed |
 | `update()` | reload account | refetch latest coin | needs indexer |
 | `updateCredit` | move assets to/from the credit account | governance-approved limit change (`set-limits`) | tested; each change needs a quorum approval (see gaps) |
-| `updateMaximumBalance` (owner-initiated) | owner changes trustline limit | needs an OWNER-signed tightening path | NOT built (was already on the open list) |
+| `updateMaximumBalance` (owner-initiated) | owner changes trustline limit | owner-signed TIGHTENING (OP 4, ADR 0011); raising back up needs governance | partly built; raising own max up to a community bound is not |
 | `disable` / `enableAccount` (pool) | remove account from ledger, park balance in a pool | freeze/unfreeze by renewal to a past/future expiry; balance stays on-chain | tested (X7) and a cleaner fit than the pool |
-| `delete` | remove account, return balance to credit account | none: singletons cannot be retired yet. Needs zero-balance close + melt | NOT built |
+| `delete` | remove account, return balance to credit account | owner-signed close at zero balance, melting the singleton (OP 5, ADR 0011) | built; positive balances are paid out first |
 | `getTransfer(hash)` | tx by hash | look up the bundle/spend by coin id | needs indexer |
 | events `transfer`, `incomingTransfer`, `stateUpdated(cursor)` | Horizon stream + cursor | block-height cursor and watcher over account coins | NOT built |
 | `quotePath`, `externalPay`, `getExternalBalances`, `reconcileExternalState`, `updateExternalOffer`, `incomingHourTrade`, external trader/issuer | HOUR asset, trustlines, path payments, offers | Milestone 5 (bilateral credit lines + Offers) | NOT built; the largest block of upstream surface |
