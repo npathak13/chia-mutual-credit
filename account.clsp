@@ -1,0 +1,42 @@
+;; Singleton v1.1 inner puzzle. All hash inputs are tree hashes unless named otherwise.
+;; CONFIG = (TOP_HASH LAUNCHER_HASH ID_A ID_B PK_A PK_B FLOOR_A CEIL_A FLOOR_B CEIL_B)
+;; SIDE: 0=A, 1=B. ROLE: 0=debit, 1=credit. Both sides sign.
+(mod (SELF CONFIG SIDE BALANCE ROLE AMOUNT PEER_BALANCE)
+  (defun ah (X) (sha256 1 X))
+  (defun ph (L R) (sha256 2 L R))
+  (defun th (X) (if (l X) (ph (th (f X)) (th (r X))) (ah X)))
+  (defun cons-env (ARGS)
+    (if ARGS
+      (ph (ah 4) (ph (ph (ah 1) (f ARGS)) (ph (cons-env (r ARGS)) (ah ()))))
+      (ah 1)))
+  (defun curry-hash (MOD ARGS)
+    (ph (ah 2) (ph (ph (ah 1) MOD) (ph (cons-env ARGS) (ah ())))))
+  (defun inner-hash (SELF CONFIG SIDE BAL)
+    (curry-hash SELF (list (ah SELF) (th CONFIG) (ah SIDE) (ah BAL))))
+  (defun full-hash (SELF CONFIG SIDE BAL TOP LAUNCHER ID)
+    (curry-hash TOP (list (th (c TOP (c ID LAUNCHER))) (inner-hash SELF CONFIG SIDE BAL))))
+  (defun transition (SELF CONFIG SIDE BAL ROLE AMOUNT PEER_BAL TOP LAUNCHER ID PEER_ID PK FLOOR CEIL)
+    (if (all (> AMOUNT 0) (> 9223372036854775808 AMOUNT) (any (= ROLE 0) (= ROLE 1)))
+      (emit SELF CONFIG SIDE ROLE AMOUNT PEER_BAL TOP LAUNCHER ID PEER_ID PK FLOOR CEIL
+        (if ROLE (+ BAL AMOUNT) (- BAL AMOUNT)))
+      (x)))
+  (defun emit (SELF CONFIG SIDE ROLE AMOUNT PEER_BAL TOP LAUNCHER ID PEER_ID PK FLOOR CEIL NEXT)
+    (if (all (not (> FLOOR NEXT)) (not (> NEXT CEIL)))
+      (conditions SELF CONFIG SIDE ROLE PK NEXT
+        (full-hash SELF CONFIG (- 1 SIDE) PEER_BAL TOP LAUNCHER PEER_ID)
+        (th (list "mutual-credit/v1" (if ROLE PEER_ID ID) (if ROLE ID PEER_ID) AMOUNT)))
+      (x)))
+  (defun conditions (SELF CONFIG SIDE ROLE PK NEXT PEER_HASH MSG)
+    (list
+      (list 73 1) ;; ASSERT_MY_AMOUNT
+      (list 50 PK MSG) ;; AGG_SIG_ME binds the current coin ID and network
+      (list (if ROLE 67 66) 18 MSG PEER_HASH) ;; puzzle-to-puzzle message (0x12)
+      (list 51 (inner-hash SELF CONFIG SIDE NEXT) 1)))
+  (defun dispatch (SELF CONFIG SIDE BAL ROLE AMOUNT PEER_BAL
+                   (TOP LAUNCHER ID_A ID_B PK_A PK_B FLOOR_A CEIL_A FLOOR_B CEIL_B))
+    (if (= SIDE 0)
+      (transition SELF CONFIG SIDE BAL ROLE AMOUNT PEER_BAL TOP LAUNCHER ID_A ID_B PK_A FLOOR_A CEIL_A)
+      (if (= SIDE 1)
+        (transition SELF CONFIG SIDE BAL ROLE AMOUNT PEER_BAL TOP LAUNCHER ID_B ID_A PK_B FLOOR_B CEIL_B)
+        (x))))
+  (dispatch SELF CONFIG SIDE BALANCE ROLE AMOUNT PEER_BALANCE CONFIG))
