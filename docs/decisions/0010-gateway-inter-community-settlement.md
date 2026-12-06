@@ -32,7 +32,10 @@ did not get bigger.
   enforced only by each leg's signer. A quote that binds both amounts in the payer's signature is a straightforward extension.
 - Exposure limits are the gateways' credit limits; adjusting them uses each community's own governance. No policy for setting rates,
   limits or funding gateways exists yet.
-- One hop only. Multi-hop trades are longer link cycles; not tested. Discovery and routing are off-chain and not built.
-- Two communities with DIFFERENT governance interacting adversarially is only tested for the direct-payment case.
+- Multi-hop is implemented and tested (`tests/consensus/test_multihop.py`): a trade across three communities is six spends in three local pairs, tied
+  into one cycle of links, and any missing leg or broken link rejects the whole bundle. Cost: about 478M (about 23 per block budget). Discovery and
+  routing are off-chain and not built.
+- A hostile community (its own governance, signing as usual) cannot renew, freeze, re-limit or enroll into another community's accounts: receivers only
+  accept approval messages from their own governance. Tested.
 - The linked legs need the counterparties' coin ids at signing time, so concurrent activity on a gateway account in the same block can
   make a trade fail and need a retry.
