@@ -1,6 +1,6 @@
 ;; Requires hashes.clib. Shared between account.clsp and ticket.clsp so both derive
 ;; identical puzzle hashes for an account.
-;; CONFIG = (TOP LAUNCHER TICKET GOV): singleton mod hash, launcher puzzle hash,
+;; CONFIG = (TOP LAUNCHER TICKET GOV UPDATE_HASH): singleton mod hash, launcher puzzle hash,
 ;; enrollment-ticket puzzle hash (the community identity) and GOV = (GOV_ID GOV_MOD GCFG_HASH MAX_CREDIT),
 ;; the governance singleton's launcher id, module hash, tree hash of its config, and the
 ;; largest |credit limit| any account may ever have.

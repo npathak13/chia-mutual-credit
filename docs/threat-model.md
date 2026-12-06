@@ -70,7 +70,8 @@ Chia charges 12,000 per byte of puzzle reveal + solution, so cost is dominated b
 | v2 roster payment (3 spends, 3 members) | ~137M | grows with roster |
 | payment before governance (2 spends) | ~100.8M |
 | payment with governance reference | ~108.5M |
-| **current payment (2 spends)** | **~120.6M** (~91 per block cost budget) | independent of membership size; ~109 payments fit in a block cost budget |
+| payment before update-puzzle delegation | ~120.6M |
+| **current payment (2 spends)** | **~101.6M** (~108 per block cost budget; ADR 0005) | independent of membership size; ~109 payments fit in a block cost budget |
 | enrollment (governance approval + ticket + launcher) | ~99M | one-time; was ~35.6M with a single signature |
 | renewal / freeze (governance approval + account) | ~113M | |
 | governance rekey start / clawback / complete | ~60M / ~60M / ~55M | rare |

@@ -2,14 +2,14 @@
 ;; spending it requires the governance singleton's approval of the member's parameters, creates the
 ;; singleton launcher, and asserts the launcher announces the exact zero-balance account
 ;; puzzle. The ticket's own puzzle hash is the community identity that accounts check.
-;; Curried: (SELF TOP LAUNCHER GOV AMOD)   GOV = (GOV_ID GOV_MOD GCFG_HASH MAX_CREDIT)
+;; Curried: (SELF TOP LAUNCHER GOV AMOD UPDATE_HASH)   GOV = (GOV_ID GOV_MOD GCFG_HASH MAX_CREDIT)
 ;; Solution: (TPARENT PK FLOOR CEIL EXPIRY GSTATE)  GSTATE = governance state (PKS THRESHOLD PENDING)
 ;; The enrollment must be approved by the governance singleton via a message in the same bundle.
-(mod (SELF TOP LAUNCHER GOV AMOD TPARENT PK FLOOR CEIL EXPIRY GSTATE)
+(mod (SELF TOP LAUNCHER GOV AMOD UPDATE_HASH TPARENT PK FLOOR CEIL EXPIRY GSTATE)
   (include hashes.clib)
   (include account-hash.clib)
 
-  (defun conditions (TOP LAUNCHER GOV AMOD OWN OWN_ID ID PK FLOOR CEIL EXPIRY (PKS THRESHOLD PENDING)
+  (defun conditions (TOP LAUNCHER GOV AMOD UPDATE_HASH OWN OWN_ID ID PK FLOOR CEIL EXPIRY (PKS THRESHOLD PENDING)
                      (GOV_ID GOV_MOD GCFG_HASH MAX_CREDIT))
     (list
       (list 70 OWN_ID)                      ;; ASSERT_MY_COIN_ID binds TPARENT
@@ -18,21 +18,21 @@
       (list 51 LAUNCHER 1)                  ;; CREATE_COIN the launcher
       (list 61 (sha256 ID                   ;; ASSERT_COIN_ANNOUNCEMENT: launcher must create
         (th (list (full-hash TOP LAUNCHER ID  ;; the zero-balance account, nothing else
-                    (inner-hash AMOD (list TOP LAUNCHER OWN GOV) ID PK FLOOR CEIL EXPIRY 0))
+                    (inner-hash AMOD (list TOP LAUNCHER OWN GOV UPDATE_HASH) ID PK FLOOR CEIL EXPIRY 0))
                   1 ()))))))
 
-  (defun enroll (SELF TOP LAUNCHER GOV AMOD TPARENT PK FLOOR CEIL EXPIRY GSTATE)
+  (defun enroll (SELF TOP LAUNCHER GOV AMOD UPDATE_HASH TPARENT PK FLOOR CEIL EXPIRY GSTATE)
     (if (all (= (strlen PK) 48) (not (> FLOOR 0)) (not (> 0 CEIL)) (> EXPIRY 0)
              ;; credit limits are capped by the community's immutable MAX_CREDIT
              (not (> (- 0 (f (r (r (r GOV))))) FLOOR)) (not (> CEIL (f (r (r (r GOV)))))))
-      (conditions TOP LAUNCHER GOV AMOD
-        (curry-hash SELF (list (ah SELF) (ah TOP) (ah LAUNCHER) (th GOV) (ah AMOD)))
+      (conditions TOP LAUNCHER GOV AMOD UPDATE_HASH
+        (curry-hash SELF (list (ah SELF) (ah TOP) (ah LAUNCHER) (th GOV) (ah AMOD) (ah UPDATE_HASH)))
         (sha256 TPARENT
-          (curry-hash SELF (list (ah SELF) (ah TOP) (ah LAUNCHER) (th GOV) (ah AMOD))) 1)
+          (curry-hash SELF (list (ah SELF) (ah TOP) (ah LAUNCHER) (th GOV) (ah AMOD) (ah UPDATE_HASH))) 1)
         (sha256 (sha256 TPARENT
-          (curry-hash SELF (list (ah SELF) (ah TOP) (ah LAUNCHER) (th GOV) (ah AMOD))) 1)
+          (curry-hash SELF (list (ah SELF) (ah TOP) (ah LAUNCHER) (th GOV) (ah AMOD) (ah UPDATE_HASH))) 1)
           LAUNCHER 1)
         PK FLOOR CEIL EXPIRY GSTATE GOV)
       (x)))
 
-  (enroll SELF TOP LAUNCHER GOV AMOD TPARENT PK FLOOR CEIL EXPIRY GSTATE))
+  (enroll SELF TOP LAUNCHER GOV AMOD UPDATE_HASH TPARENT PK FLOOR CEIL EXPIRY GSTATE))

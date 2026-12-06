@@ -7,13 +7,11 @@
 ;; which required the admin's signature and forced a zero-balance genesis. Nobody can find a
 ;; TPARENT for a launcher created any other way (hash preimage).
 ;;
-;; CONFIG = (TOP LAUNCHER TICKET GOV), GOV = (GOV_ID GOV_MOD GCFG_HASH MAX_CREDIT)
+;; CONFIG = (TOP LAUNCHER TICKET GOV UPDATE_HASH), GOV = (GOV_ID GOV_MOD GCFG_HASH MAX_CREDIT)
 ;; Solution: (ROLE ARG PEER TPARENT)
 ;;   ROLE 0 debit / 1 credit: ARG = amount, PEER = (PID PPK PFLOOR PCEIL PEXPIRY PBAL)
-;;   ROLE 2 renew:           ARG = new expiry height, PEER = governance state (PKS THRESHOLD PENDING);
-;;                           the governance singleton must approve via a message in the same bundle
-;;   ROLE 3 limits:          ARG = (NEW_FLOOR NEW_CEIL), PEER = governance state; approved the same way.
-;;                           New limits must contain 0 and the current balance, within MAX_CREDIT.
+;;   ROLE 2 update:          PEER = (UPDATE OP ARG GSTATE); see updates.clsp (renew / limit change).
+;;                           Only the hash of UPDATE lives in the account; the program is supplied when used.
 (mod (SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL ROLE ARG PEER TPARENT)
   (include hashes.clib)
   (include account-hash.clib)
@@ -22,7 +20,7 @@
   ;; the concatenated preimage cannot shift field boundaries) and (2) this coin really is the
   ;; singleton whose launcher is ID (ASSERT_MY_PUZZLE_HASH), so the curried ID cannot claim
   ;; another member's identity. Returns that assertion as the first condition.
-  (defun guard (SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL TPARENT (TOP LAUNCHER TICKET GOV))
+  (defun guard (SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL TPARENT (TOP LAUNCHER TICKET GOV UPDATE_HASH))
     (if (all (= (strlen TPARENT) 32)
              (= ID (sha256 (sha256 TPARENT TICKET 1) LAUNCHER 1)))
       (list 72 (full-hash TOP LAUNCHER ID (inner-hash SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL)))
@@ -42,7 +40,7 @@
       (x)))
 
   (defun payment (SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL ROLE AMOUNT
-                  (PID PPK PFLOOR PCEIL PEXPIRY PBAL) (TOP LAUNCHER TICKET GOV))
+                  (PID PPK PFLOOR PCEIL PEXPIRY PBAL) (TOP LAUNCHER TICKET GOV UPDATE_HASH))
     (if (all (> AMOUNT 0) (> 9223372036854775808 AMOUNT) (not (= ID PID)))
       (finish SELF CONFIG ID PK FLOOR CEIL EXPIRY ROLE
         (pay-message (if ROLE PID ID) (if ROLE ID PID) AMOUNT)
@@ -51,35 +49,18 @@
         (if ROLE (+ BAL AMOUNT) (- BAL AMOUNT)))
       (x)))
 
-  (defun renew (SELF CONFIG ID PK FLOOR CEIL BAL NEW_EXPIRY (PKS THRESHOLD PENDING)
-                (TOP LAUNCHER TICKET (GOV_ID GOV_MOD GCFG_HASH MAX_CREDIT)))
-    (if (> NEW_EXPIRY 0)
-      (list
-        (list 73 1)
-        (list 67 18 (th (list "mc/renew/v3" ID NEW_EXPIRY))   ;; approval from governance
-          (gov-full-hash TOP LAUNCHER GOV_ID GOV_MOD GCFG_HASH PKS THRESHOLD PENDING))
-        (list 51 (inner-hash SELF CONFIG ID PK FLOOR CEIL NEW_EXPIRY BAL) 1))
-      (x)))
-
-  ;; Governance-approved limit change. The new limits must still contain the balance, so a
-  ;; limit change can never push an account out of bounds, and never exceed MAX_CREDIT.
-  (defun set-limits (SELF CONFIG ID PK EXPIRY BAL (NEW_FLOOR NEW_CEIL) (PKS THRESHOLD PENDING)
-                     (TOP LAUNCHER TICKET (GOV_ID GOV_MOD GCFG_HASH MAX_CREDIT)))
-    (if (all (not (> NEW_FLOOR 0)) (not (> 0 NEW_CEIL))
-             (not (> NEW_FLOOR BAL)) (not (> BAL NEW_CEIL))
-             (not (> (- 0 MAX_CREDIT) NEW_FLOOR)) (not (> NEW_CEIL MAX_CREDIT)))
-      (list
-        (list 73 1)
-        (list 67 18 (th (list "mc/limits/v3" ID NEW_FLOOR NEW_CEIL))
-          (gov-full-hash TOP LAUNCHER GOV_ID GOV_MOD GCFG_HASH PKS THRESHOLD PENDING))
-        (list 51 (inner-hash SELF CONFIG ID PK NEW_FLOOR NEW_CEIL EXPIRY BAL) 1))
+  ;; ROLE 2: governance-approved update (renewal, limit change). PEER = (UPDATE OP ARG GSTATE), where
+  ;; UPDATE is the program of updates.clsp. It must hash to the community's UPDATE_HASH; it receives this
+  ;; account's own state, so it cannot misstate it.
+  (defun run-update (SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL (UPDATE OP ARG GSTATE)
+                     (TOP LAUNCHER TICKET GOV UPDATE_HASH))
+    (if (= (th UPDATE) UPDATE_HASH)
+      (a UPDATE (list SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL OP ARG GSTATE))
       (x)))
 
   (c (guard SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL TPARENT CONFIG)
     (if (= ROLE 2)
-      (renew SELF CONFIG ID PK FLOOR CEIL BAL ARG PEER CONFIG)
-      (if (= ROLE 3)
-        (set-limits SELF CONFIG ID PK EXPIRY BAL ARG PEER CONFIG)
-        (if (any (= ROLE 0) (= ROLE 1))
-          (payment SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL ROLE ARG PEER CONFIG)
-          (x))))))
+      (run-update SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL PEER CONFIG)
+      (if (any (= ROLE 0) (= ROLE 1))
+        (payment SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL ROLE ARG PEER CONFIG)
+        (x)))))

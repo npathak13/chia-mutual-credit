@@ -55,6 +55,8 @@ class Acct:
 async def main():
     amod = compile_puzzle("community/account.clsp")
     tmod = compile_puzzle("community/ticket.clsp")
+    umod = compile_puzzle("community/updates.clsp")   # supplied only when governance updates an account
+    UPDATE_HASH = umod.get_tree_hash()
     constants = sim_constants()
     gmod = compile_puzzle("community/governance.clsp")
     keys = [AugSchemeMPL.key_gen(bytes([i]) * 32) for i in range(1, 10)]
@@ -102,9 +104,9 @@ async def main():
                   st.lineage_proof_for_coinsol(gls), gpks, 3, [])
         GOV = [gov_id, gmod.get_tree_hash(), GCFG_HASH, MAX_CREDIT]
         ticket_puzzle = tmod.curry(tmod.get_tree_hash(), st.SINGLETON_MOD_HASH,
-                                   st.SINGLETON_LAUNCHER_HASH, GOV, amod.get_tree_hash())
+                                   st.SINGLETON_LAUNCHER_HASH, GOV, amod.get_tree_hash(), UPDATE_HASH)
         T = ticket_puzzle.get_tree_hash()
-        config = Program.to([st.SINGLETON_MOD_HASH, st.SINGLETON_LAUNCHER_HASH, T, GOV])
+        config = Program.to([st.SINGLETON_MOD_HASH, st.SINGLETON_LAUNCHER_HASH, T, GOV, UPDATE_HASH])
 
         async def push(spends, sigs=(), ok=True, expect=None, label=""):
             sig = AugSchemeMPL.aggregate(list(sigs)) if sigs else G2Element()
@@ -412,7 +414,7 @@ async def main():
         async def renew(a, new_expiry, mode=None, state=None):
             target = full_puzzle(a.id, acct_inner(a)).get_tree_hash()
             msg = Program.to([b"mc/renew/v3", a.id, new_expiry]).get_tree_hash()
-            sol = [2, new_expiry, state or gov_state(), a.tparent]
+            sol = [2, 0, [umod, 0, new_expiry, state or gov_state()], a.tparent]
             cs = make_spend(a.coin, full_puzzle(a.id, acct_inner(a)),
                             st.solution_for_singleton(a.lineage, ONE, Program.to(sol)))
             if mode == "no-governance":
@@ -541,7 +543,7 @@ async def main():
         async def set_limits(a, new_floor, new_ceil, mode=None):
             target = full_puzzle(a.id, acct_inner(a)).get_tree_hash()
             msg = Program.to([b"mc/limits/v3", a.id, new_floor, new_ceil]).get_tree_hash()
-            sol = [3, [new_floor, new_ceil], gov_state(), a.tparent]
+            sol = [2, 0, [umod, 1, [new_floor, new_ceil], gov_state()], a.tparent]
             cs = make_spend(a.coin, full_puzzle(a.id, acct_inner(a)),
                             st.solution_for_singleton(a.lineage, ONE, Program.to(sol)))
             if mode == "no-governance":
@@ -608,6 +610,31 @@ async def main():
         print(f"PASS L4 governance spend with {MAX_BATCH + 1} approvals (cap {MAX_BATCH}) or none rejected")
         assert sum(x.balance for x in accounts) == 0
 
+        # ======================= the update delegation boundary =======================
+        print("--- update delegation ---")
+        # U1: the update program must hash to UPDATE_HASH. A fake program (even one with governance's
+        # real approval attached) cannot be substituted, so it cannot rewrite state or balance.
+        evil = Program.to((1, [[73, 1], [51, inner(alice.id, alice.pk, FAR, 999).get_tree_hash(), 1]]))
+        target = full_puzzle(alice.id, acct_inner(alice)).get_tree_hash()
+        msg = Program.to([b"mc/renew/v3", alice.id, FAR + 1]).get_tree_hash()
+        gcs, gsigs = await gov_approve([[target, msg]])
+        bad = make_spend(alice.coin, full_puzzle(alice.id, acct_inner(alice)),
+                         st.solution_for_singleton(alice.lineage, ONE, Program.to(
+                             [2, 0, [evil, 0, FAR + 1, gov_state()], alice.tparent])))
+        await push([gcs, bad], gsigs, ok=False, expect=RT, label="U1 fake-update-program")
+        print("PASS U1 a substituted update program (balance forgery attempt) is rejected")
+        # U2: unknown operation; U3: the real program but governance state/op mismatching the approval
+        for label, op, arg, st_, expect in [
+            ("unknown-op", 7, 1, gov_state(), RT),
+            ("op-mismatch", 1, [-100, 100], gov_state(), MSG),   # approval was for a renewal
+        ]:
+            gcs, gsigs = await gov_approve([[target, msg]])
+            bad = make_spend(alice.coin, full_puzzle(alice.id, acct_inner(alice)),
+                             st.solution_for_singleton(alice.lineage, ONE, Program.to(
+                                 [2, 0, [umod, op, arg, st_], alice.tparent])))
+            await push([gcs, bad], gsigs, ok=False, expect=expect, label="U2 " + label)
+            print("PASS U2 update rejected:", label)
+
         # ======================= governance protocol tests =======================
         print("--- governance ---")
         APPROVE_EXPECT = {"ASSERT_HEIGHT_RELATIVE_FAILED", "PENDING"}
@@ -623,7 +650,7 @@ async def main():
         gcs, gsigs = await gov_approve([[d_target, d_msg]], wait=False)
         bob_cs = make_spend(bob.coin, full_puzzle(bob.id, acct_inner(bob)),
                             st.solution_for_singleton(bob.lineage, ONE, Program.to(
-                                [2, FAR + 1, gov_state(), bob.tparent])))
+                                [2, 0, [umod, 0, FAR + 1, gov_state()], bob.tparent])))
         await push([gcs, bob_cs], gsigs, ok=False, expect=APPROVE_EXPECT, label="G1 too-soon")
         # It is held as PENDING, not included: the governance coin is still unspent next block.
         await farm()

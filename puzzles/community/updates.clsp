@@ -1,0 +1,41 @@
+;; Governance-approved account updates. This code is NOT part of an account's puzzle: the account
+;; curries only this module's tree hash (UPDATE_HASH, inside CONFIG) and, on a governance spend, the
+;; solution supplies the program, which the account verifies against that hash before running it.
+;; Payments therefore never pay (12,000 per byte) to reveal this code.
+;;
+;; Env: (SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL OP ARG GSTATE), all state supplied by the account itself.
+;;   OP 0 renew : ARG = new expiry height
+;;   OP 1 limits: ARG = (NEW_FLOOR NEW_CEIL); must contain 0 and the balance and stay within MAX_CREDIT
+;; GSTATE = governance state (PKS THRESHOLD PENDING). The governance singleton approves by message.
+;; CONFIG = (TOP LAUNCHER TICKET GOV UPDATE_HASH), GOV = (GOV_ID GOV_MOD GCFG_HASH MAX_CREDIT)
+(mod (SELF CONFIG ID PK FLOOR CEIL EXPIRY BAL OP ARG GSTATE)
+  (include hashes.clib)
+  (include account-hash.clib)
+
+  (defun approved (MSG (PKS THRESHOLD PENDING)
+                   (TOP LAUNCHER TICKET (GOV_ID GOV_MOD GCFG_HASH MAX_CREDIT) UPDATE_HASH))
+    (list 67 18 MSG
+      (gov-full-hash TOP LAUNCHER GOV_ID GOV_MOD GCFG_HASH PKS THRESHOLD PENDING)))
+
+  (defun renew (SELF CONFIG ID PK FLOOR CEIL BAL NEW_EXPIRY GSTATE)
+    (if (> NEW_EXPIRY 0)
+      (list (list 73 1)
+            (approved (th (list "mc/renew/v3" ID NEW_EXPIRY)) GSTATE CONFIG)
+            (list 51 (inner-hash SELF CONFIG ID PK FLOOR CEIL NEW_EXPIRY BAL) 1))
+      (x)))
+
+  (defun set-limits (SELF CONFIG ID PK EXPIRY BAL (NEW_FLOOR NEW_CEIL) GSTATE
+                     (TOP LAUNCHER TICKET (GOV_ID GOV_MOD GCFG_HASH MAX_CREDIT) UPDATE_HASH))
+    (if (all (not (> NEW_FLOOR 0)) (not (> 0 NEW_CEIL))
+             (not (> NEW_FLOOR BAL)) (not (> BAL NEW_CEIL))
+             (not (> (- 0 MAX_CREDIT) NEW_FLOOR)) (not (> NEW_CEIL MAX_CREDIT)))
+      (list (list 73 1)
+            (approved (th (list "mc/limits/v3" ID NEW_FLOOR NEW_CEIL)) GSTATE CONFIG)
+            (list 51 (inner-hash SELF CONFIG ID PK NEW_FLOOR NEW_CEIL EXPIRY BAL) 1))
+      (x)))
+
+  (if (= OP 0)
+    (renew SELF CONFIG ID PK FLOOR CEIL BAL ARG GSTATE)
+    (if (= OP 1)
+      (set-limits SELF CONFIG ID PK EXPIRY BAL ARG GSTATE CONFIG)
+      (x))))
