@@ -7,7 +7,7 @@
 
 ## Contents
 
-[Why this project exists](#why-this-project-exists) · [Disclosure](#disclosure) · [How this was made](#how-this-was-made) · [The idea in one example](#the-idea-in-one-example) · [What a community can do](#what-a-community-can-do) · [How it works](#how-it-works) · [Who can do what](#who-can-do-what) · [What is tested](#what-is-tested) · [Costs](#costs) · [Limits and open items](#limits-and-open-items) · [Choices and why](#choices-and-why) · [Notes for Chialisp authors](#notes-for-chialisp-authors) · [Komunitin](#komunitin) · [Sources](#sources) · [Run it](#run-it) · [Layout](#layout) · [License](#license)
+[Why this project exists](#why-this-project-exists) · [How this was made](#how-this-was-made) · [The idea in one example](#the-idea-in-one-example) · [What a community can do](#what-a-community-can-do) · [How it works](#how-it-works) · [Who can do what](#who-can-do-what) · [What is tested](#what-is-tested) · [Costs](#costs) · [Limits and open items](#limits-and-open-items) · [Choices and why](#choices-and-why) · [Notes for Chialisp authors](#notes-for-chialisp-authors) · [Komunitin](#komunitin) · [Sources](#sources) · [Run it](#run-it) · [Layout](#layout) · [License](#license)
 
 ## Why this project exists
 
@@ -19,11 +19,9 @@ This started as a test of an idea. I read about CES and saw how its software rec
 
 The result is a working model of the core rules, tested in the Chia simulator. It is not a plan to replace CES or Komunitin. There is no adapter for Komunitin. Its code is only studied here (see [Komunitin](#komunitin)).
 
-## Disclosure
-
-I used to work at Chia Network. I do not work there now. I am not affiliated with Chia Network, and this is not an official Chia project.
-
 ## How this was made
+
+I used to work at Chia Network, so I know the technology. I do not work there now, and this is not an official Chia project.
 
 I directed the design. I told the AI which Chia features to use and how to solve each problem. The AI wrote the code and the documents, and it ran the code in the Chia simulator. Then I audited the code. I also checked the code and the results myself.
 
