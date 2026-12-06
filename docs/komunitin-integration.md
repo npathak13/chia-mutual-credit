@@ -42,7 +42,7 @@ rows below are from the interface docs, not the implementation.
 1. **Admin-signed payments. RESOLVED (ADR 0007):** use pre-signed halves (Offer-style); no admin debit power. Original note: Komunitin lets an admin key pay on behalf of an administered account
    (`submitTransfer(transfer, admin)`). Our accounts deliberately do NOT let governance debit. Options: a curried
    per-account `ADMIN_PK` (server-held, as today), or drop administered payments in the Chia profile.
-2. **Operational vs. quorum authority. ACCEPTED, design pending (ADR 0007):** Credit changes and enrollments are everyday admin actions in Komunitin; ours
+2. **Operational vs. quorum authority. RESOLVED (ADR 0008):** pre-authorized controlled spends; the server executes, it does not decide. Original note: Credit changes and enrollments are everyday admin actions in Komunitin; ours
    need a governance quorum spend, which the prefarm-style design wants offline. Likely answer: a tiered model, an
    online delegate key with bounded, rate-limited authority (small limit changes, enrollments up to MAX_BATCH) and the
    offline quorum for rekey and large changes. Not designed.

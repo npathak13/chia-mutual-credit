@@ -62,6 +62,20 @@ Evidence level: Chia SpendSim only. Unaudited. Each row below is an executable t
 | governance spend with more than MAX_BATCH approvals, or none | rejected |
 Residual: a colluding quorum can still mint up to MAX_BATCH x MAX_CREDIT per WT blocks.
 
+## Pre-authorized controlled spends (tests M0-M4, ADR 0008)
+| Attack | Result |
+|---|---|
+| delegate or freezer tries to install itself / set the root | rejected (only quorum signers) |
+| execute a message that is not in the root; a proof for a different leaf; empty proof; more than MAX_BATCH | rejected |
+| replay an executed pre-authorization | rejected (binds the old expiry) |
+| delegate changes a slot's floor, ceiling or expiry; uses a short key; someone else signs as delegate | rejected |
+| reuse a slot for a second member | rejected (its ticket coin is spent) |
+| delegate uses quorum actions (approve, rekey) | rejected |
+| non-freezer signs a freeze; stale old expiry | rejected |
+| pre-authorized renewal used to undo a freeze | rejected |
+| after quorum revocation: slots, freeze, execute | all rejected, immediately |
+Not tested: contention starvation of the governance coin; a malicious or mistaken root (the quorum must audit a batch before signing).
+
 ## Cost (mempool cost units; block max 11,000,000,000)
 Chia charges 12,000 per byte of puzzle reveal + solution, so cost is dominated by puzzle *size*, not execution.
 | Operation | Cost | Notes |

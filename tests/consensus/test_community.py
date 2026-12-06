@@ -755,6 +755,181 @@ async def main(max_credit=200):
         print("PASS G4 new 2-of-5 keyset approves a renewal")
         assert sum(x.balance for x in accounts) == 0
 
+        # ======================= pre-authorized controlled spends (model 3) =======================
+        print("--- pre-authorized controlled spends ---")
+        import hashlib
+
+        def lh(x):
+            return hashlib.sha256(b"\x01" + x).digest()
+
+        def nh(a, b):
+            return hashlib.sha256(b"\x02" + a + b).digest()
+
+        def build_tree(leaves):
+            levels = [leaves]
+            while len(levels[-1]) > 1:
+                cur, nxt = levels[-1], []
+                for i in range(0, len(cur), 2):
+                    nxt.append(nh(cur[i], cur[i + 1]) if i + 1 < len(cur) else cur[i])
+                levels.append(nxt)
+
+            def proof(idx):
+                out = []
+                for lvl in levels[:-1]:
+                    sib = idx ^ 1
+                    if sib < len(lvl):
+                        out.append([1 if sib < idx else 0, lvl[sib]])
+                    idx //= 2
+                return out
+            return levels[-1][0], proof
+
+        dk = AugSchemeMPL.key_gen(bytes([70]) * 32)      # delegate: may only assign pre-minted slots
+        fk = AugSchemeMPL.key_gen(bytes([71]) * 32)      # freezer: may only shorten an expiry
+        dpk, fpk = bytes(dk.get_g1()), bytes(fk.get_g1())
+        key_of[dpk], key_of[fpk] = dk, fk
+
+        def upd_spend(a, op, arg):
+            return make_spend(a.coin, full_puzzle(a.id, acct_inner(a)),
+                              st.solution_for_singleton(a.lineage, ONE, Program.to(
+                                  [2, 0, [umod, op, arg, gov_state()], a.tparent])))
+
+        renewals = [(erin, erin.expiry + 500), (dave, dave.expiry + 500), (charlie, charlie.expiry + 500)]
+        r_msgs = [Program.to([b"mc/renew/v3", a.id, a.expiry, ne]).get_tree_hash() for a, ne in renewals]
+        slot_tickets = [await new_ticket() for _ in range(2)]
+        slot_ids = [st.generate_launcher_coin(tk, ONE).name() for tk in slot_tickets]
+
+        def s_leaf(i):
+            return lh(Program.to([b"slot", slot_ids[i], FLOOR, CEIL, FAR]).get_tree_hash())
+        root, proof = build_tree([lh(m) for m in r_msgs] + [s_leaf(0), s_leaf(1)])
+
+        def set_auth_spend(new_root, new_delegate, new_freezer, signers_override=None, keys_override=None):
+            signers = signers_override or pick(*range(gov.m))
+            msg = [b"gov/set-auth", new_root, new_delegate, new_freezer]
+            cs, _ = gov_spend(4, [signers, new_root, new_delegate, new_freezer], signers, None)
+            ks = keys_override or [key_of[pk] for pk in signers]
+            return cs, [sign(gov.coin, k, msg) for k in ks]
+
+        # The offline quorum signs ONE message: the root, the delegate key and the freeze key.
+        # The delegate cannot install itself (it is not a quorum signer).
+        cs, sigs = set_auth_spend(root, dpk, fpk, signers_override=[dpk, fpk], keys_override=[dk, fk])
+        await push([cs], sigs, ok=False, expect=RT, label="M0 delegate-cannot-set-auth")
+        cs, sigs = set_auth_spend(root, dpk, fpk)
+        await push([cs], sigs, label="gov set-auth")
+        await farm()
+        await advance_gov(cs, root=root, delegate=dpk, freezer=fpk)
+        print("PASS M0 the quorum installed root + delegate + freezer; the delegate and freezer cannot")
+
+        # M1: anyone executes pre-authorized renewals. There is NO signature anywhere in the bundle.
+        entries = [[r_msgs[0], proof(0)], [r_msgs[1], proof(1)]]
+        exec_cs, _ = gov_spend(5, [entries], [], None)
+        e_cs, d_cs = upd_spend(erin, 0, renewals[0][1]), upd_spend(dave, 0, renewals[1][1])
+        await push([exec_cs, e_cs, d_cs], [], label="M1 execute")
+        await farm()
+        await advance_gov(exec_cs)
+        await advance(erin, e_cs, 0, renewals[0][1])
+        await advance(dave, d_cs, 0, renewals[1][1])
+        print("PASS M1 two pre-authorized renewals executed with no signatures:", erin.expiry, dave.expiry)
+        exec_cs, _ = gov_spend(5, [[[r_msgs[0], proof(0)]]], [], None)
+        await push([exec_cs, upd_spend(erin, 0, renewals[0][1])], [], ok=False, expect=MSG, label="M1 replay")
+        print("PASS M1b replaying a used pre-authorization is rejected (it binds the OLD expiry)")
+        bogus = Program.to(b"not authorized").get_tree_hash()
+        for label, ents in [("not-in-tree", [[bogus, proof(0)]]),
+                            ("proof-of-another-leaf", [[r_msgs[2], proof(0)]]),
+                            ("empty-proof", [[r_msgs[2], []]]),
+                            ("over-batch-cap", [[r_msgs[i % 3], proof(i % 3)] for i in range(MAX_BATCH + 1)])]:
+            exec_cs, _ = gov_spend(5, [ents], [], None)
+            await push([exec_cs], [], ok=False, expect=RT, label="M1 " + label)
+            print("PASS M1c execution rejected:", label)
+
+        # M2: the delegate assigns pre-minted slots to member keys. It cannot change a slot's terms.
+        new_pk = bytes(keys[6].get_g1())
+
+        def slot_bundle(i, pk, floor=FLOOR, ceil=CEIL, expiry=FAR, signer=None):
+            ticket = slot_tickets[i]
+            ents = [[slot_ids[i], floor, ceil, expiry, pk, proof(3 + i)]]
+            cs, _ = gov_spend(6, [ents], [], None)
+            sig = sign(gov.coin, signer or dk, [b"gov/slots", ents])
+            genesis = inner(slot_ids[i], pk, expiry, 0, floor, ceil)
+            _, ls = st.launch_conditions_and_coinsol(ticket, genesis, [], ONE)
+            ts = make_spend(ticket, ticket_puzzle, Program.to(
+                [ticket.parent_coin_info, pk, floor, ceil, expiry, gov_state()]))
+            return [cs, ts, ls], [sig], genesis, ls
+
+        for label, kw, expect in [
+            ("changed-floor", dict(floor=-50), RT), ("changed-ceiling", dict(ceil=50), RT),
+            ("changed-expiry", dict(expiry=FAR + 1), RT), ("short-pk", dict(pk=b"x" * 10), RT),
+            ("not-the-delegate", dict(signer=rogue_sk), {"BAD_AGGREGATE_SIGNATURE"}),
+        ]:
+            args = dict(pk=new_pk)
+            args.update(kw)
+            spends, sigs, _, _ = slot_bundle(0, **args)
+            await push(spends, sigs, ok=False, expect=expect, label="M2 " + label)
+            print("PASS M2 slot assignment rejected:", label)
+        spends, sigs, genesis, ls = slot_bundle(0, new_pk)
+        await push(spends, sigs, label="M2 slot-enroll")
+        await farm()
+        await advance_gov(spends[0])
+        frank = Acct(slot_ids[0], keys[6], Coin(slot_ids[0], full_puzzle(slot_ids[0], genesis).get_tree_hash(), ONE),
+                     st.lineage_proof_for_coinsol(ls), slot_tickets[0].parent_coin_info, FAR)
+        accounts.append(frank)
+        rec = await client.get_coin_record_by_name(frank.coin.name())
+        assert rec is not None and not rec.spent
+        print("PASS M2 the delegate assigned slot 0 to a new member key, with the quorum's exact terms")
+        spends, sigs, _, _ = slot_bundle(0, bytes(keys[7].get_g1()))
+        await push(spends, sigs, ok=False, label="M2 slot-reuse")
+        print("PASS M2 the same slot cannot enroll a second member (its ticket coin is spent)")
+        cs, _ = gov_spend(0, [[dpk], [bytes(32)]], [], None)
+        await push([cs], [sign(gov.coin, dk, [b"gov/approve", [bytes(32)]])], ok=False, expect=RT,
+                   label="M2 delegate-approve")
+        cs, _ = gov_spend(1, [[dpk], [new_pk], 1, int(sim.get_height())], [], None)
+        await push([cs], [sign(gov.coin, dk, [b"gov/rekey", [new_pk], 1, int(sim.get_height())])], ok=False,
+                   expect=RT, label="M2 delegate-rekey")
+        print("PASS M2 the delegate cannot use quorum actions (approve, rekey)")
+
+        # M3: the freeze key can only shorten an expiry
+        fent = [[charlie.id, charlie.expiry]]
+        f_cs, _ = gov_spend(7, [fent], [], None)
+        c_up = upd_spend(charlie, 2, 0)
+        await push([f_cs, c_up], [sign(gov.coin, rogue_sk, [b"gov/freeze", fent])], ok=False,
+                   expect={"BAD_AGGREGATE_SIGNATURE"}, label="M3 not-the-freezer")
+        stale = [[charlie.id, charlie.expiry + 1]]
+        s_cs, _ = gov_spend(7, [stale], [], None)
+        await push([s_cs, c_up], [sign(gov.coin, fk, [b"gov/freeze", stale])], ok=False, expect=MSG,
+                   label="M3 stale-expiry")
+        before = charlie.balance
+        await push([f_cs, c_up], [sign(gov.coin, fk, [b"gov/freeze", fent])], label="M3 freeze")
+        await farm()
+        await advance_gov(f_cs)
+        await advance(charlie, c_up, 0, 1)
+        assert charlie.balance == before
+        await trade(charlie, alice, 1, "frozen-by-freezer", {"ASSERT_BEFORE_HEIGHT_ABSOLUTE_FAILED"})
+        print("PASS M3 the freeze key froze charlie (balance untouched)")
+        exec_cs, _ = gov_spend(5, [[[r_msgs[2], proof(2)]]], [], None)
+        await push([exec_cs, upd_spend(charlie, 0, renewals[2][1])], [], ok=False, expect=MSG, label="M3 unfreeze-by-stale-leaf")
+        print("PASS M3 a pre-authorized renewal cannot undo a freeze (it binds the pre-freeze expiry)")
+        spends, sigs = await renew(charlie, FAR)      # an explicit quorum decision unfreezes
+        await push(spends, sigs, label="M3 quorum-unfreeze")
+        await farm()
+        await advance_gov(spends[0])
+        await advance(charlie, spends[1], 0, FAR)
+        await trade(charlie, alice, 1)
+        print("PASS M3 only the quorum unfreezes")
+
+        # M4: revocation is immediate (no spacing) and removes every limited authority at once
+        cs, sigs = set_auth_spend([], [], [])
+        await push([cs], sigs, label="gov revoke")
+        await farm()
+        await advance_gov(cs, root=[], delegate=[], freezer=[])
+        spends, sigs, _, _ = slot_bundle(1, new_pk)
+        await push(spends, sigs, ok=False, expect=RT, label="M4 slots-after-revoke")
+        f2, _ = gov_spend(7, [[[alice.id, alice.expiry]]], [], None)
+        await push([f2], [sign(gov.coin, fk, [b"gov/freeze", [[alice.id, alice.expiry]]])], ok=False, expect=RT,
+                   label="M4 freeze-after-revoke")
+        e2, _ = gov_spend(5, [[[r_msgs[0], proof(0)]]], [], None)
+        await push([e2], [], ok=False, expect=RT, label="M4 execute-after-revoke")
+        print("PASS M4 revocation took effect immediately: delegate, freezer and the root are all dead")
+        assert sum(x.balance for x in accounts) == 0
+
         # ======================= pre-signed halves (Offer-style payments) =======================
         print("--- pre-signed halves ---")
         # The payee signs the credit half now (a payment request); the payer completes it later. Nobody
