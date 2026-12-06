@@ -25,15 +25,15 @@ rows below are from the interface docs, not the implementation.
 | `createCurrency` | issuer, credit, admin, external accounts, trustlines | launch governance singleton (m-of-n), derive ticket puzzle hash = community id | designed + tested; offline key ceremony is process, not code |
 | `getCurrency(config,data,state)` | build from stored keys | rebuild config from governance id, ticket hash, MAX_CREDIT, UPDATE_HASH | trivial |
 | `createAccount({initialCredit,maximumBalance})` | create account, trustline, move credit from credit account | governance-approved ticket enrollment: floor = -initialCredit, ceiling = maximumBalance, balance 0 | tested; see gaps (unbounded max balance) |
-| `getAccount/findAccount` | Horizon account lookup | need an indexer: find the account singleton by launcher id and track its latest coin | NOT built |
+| `getAccount/findAccount` | Horizon account lookup | `AccountIndexer` (src/mutual_credit/indexer.py): rebuilds state and history from chain data, every replayed state verified against the child coin's puzzle hash | built and tested (tests/consensus/test_indexer.py) |
 | `account.pay` | one signed Stellar payment | two-spend bundle (payer debit + payee credit) with pinned peer state | tested; server signs both sides |
-| `balance()` / `maximumBalance()` | trustline math | read signed balance / ceiling from the current coin's puzzle | trivial once indexed |
-| `update()` | reload account | refetch latest coin | needs indexer |
+| `balance()` / `maximumBalance()` | trustline math | read from the indexed state | built (via the indexer) |
+| `update()` | reload account | re-run the indexer | built (via the indexer) |
 | `updateCredit` | move assets to/from the credit account | governance-approved limit change (`set-limits`) | tested; each change needs a quorum approval (see gaps) |
 | `updateMaximumBalance` (owner-initiated) | owner changes trustline limit | owner-signed TIGHTENING (OP 4, ADR 0011); raising back up needs governance | partly built; raising own max up to a community bound is not |
 | `disable` / `enableAccount` (pool) | remove account from ledger, park balance in a pool | freeze/unfreeze by renewal to a past/future expiry; balance stays on-chain | tested (X7) and a cleaner fit than the pool |
 | `delete` | remove account, return balance to credit account | owner-signed close at zero balance, melting the singleton (OP 5, ADR 0011) | built; positive balances are paid out first |
-| `getTransfer(hash)` | tx by hash | look up the bundle/spend by coin id | needs indexer |
+| `getTransfer(hash)` | tx by hash | per-account transfer history (payer, payee, amount, spent coin id, height) | built (history); lookup by bundle hash across accounts not built |
 | events `transfer`, `incomingTransfer`, `stateUpdated(cursor)` | Horizon stream + cursor | block-height cursor and watcher over account coins | NOT built |
 | `quotePath`, `externalPay`, `getExternalBalances`, `reconcileExternalState`, `updateExternalOffer`, `incomingHourTrade`, external trader/issuer | HOUR asset, trustlines, path payments, offers | Milestone 5 (bilateral credit lines + Offers) | NOT built; the largest block of upstream surface |
 | `KeyPair` (Stellar ed25519), `sponsor` | signing, fee/reserve payer | BLS keys; sponsor = source of 1-mojo carrier coins/fees | type swap needed in `ledger.ts` |
@@ -63,6 +63,12 @@ rows below are from the interface docs, not the implementation.
   coverage exists to reuse. The real compatibility suite is `pnpm test-server`, which exercises the HTTP API against a
   ledger. Plan: run it with the ledger swapped for `ChiaLedger` backed by the simulator, treating failures as the gap list.
 - Upstream expects Postgres and Stellar quickstart via docker; the Chia profile replaces only the Stellar container.
+
+## Status of the adapter work
+Built: the indexer (reads), governance/enrollment/payment/limit/freeze/close/linked-payment operations in SpendSim, the batch tool.
+NOT built: the service that exposes these as the `Ledger` operations over HTTP, a TypeScript `ChiaLedger` client, the event feed and
+cursor, payment queueing for same-account contention, and running Komunitin's own tests against it. Node, npm and Docker are available
+in this environment, so running upstream's suite is feasible once the adapter exists; I have not tried to run it.
 
 ## Suggested order
 1. Indexer + `ChiaLedger` for the core path (createCurrency, createAccount, pay, balance, updateCredit, disable/enable).

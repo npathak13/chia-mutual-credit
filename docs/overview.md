@@ -55,7 +55,7 @@ This comparison is based on reading the upstream repository (commit `a20bc7d`), 
   Please do not read this as "a replacement"; it is a demonstration of one layer.
 
 ## 5. What has been shown (all in the simulator)
-Counts: 15 automated tests; the main consensus run has about 120 checks, many of them attacks that must fail.
+Counts: 24 automated tests (six consensus suites); the main consensus run has about 120 checks, many of them attacks that must fail.
 Rejections are reported with the network's own error code, so a pass means it failed for the intended reason.
 
 | Property | Evidence |
@@ -135,14 +135,19 @@ actual publication through Chia's DataLayer is not integrated, because DataLayer
 git clone <this repository> && cd chia-mutual-credit
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements.lock && pip install -e '.[dev]'
-python -m pytest tests -q                                           # 15 tests
+python -m pytest tests -q                                           # 24 tests
 python tests/consensus/test_community.py | grep -E '^PASS|rejected'   # the full run
 python tests/consensus/test_community.py --uncapped | grep -E '^PASS' # no-cap profile
 ```
 Tested with Python 3.14, chia-blockchain 2.7.6, clvm_tools_rs 0.4.0.
 
+## 10b. Tests by area
+`test_community.py` (core protocol, governance, pre-authorised spends, limits), `test_intercommunity.py` (gateway trades),
+`test_owner_actions.py` (tighten, close), `test_batch_policy.py` (policy to batch to chain), `test_indexer.py` (state from chain),
+`test_bilateral.py` (the original baseline), plus model tests for the policies, records and the compiler-trap lint.
+
 ## 11. Where to read more
-- `docs/decisions/` ADRs 0001 to 0008: each design decision, with its alternatives and open risks.
+- `docs/decisions/` ADRs 0001 to 0012: each design decision, with its alternatives and open risks.
 - `docs/threat-model.md`: every attack tried, its result, and measured costs.
 - `docs/komunitin-integration.md`: mapping of Komunitin's ledger interface to this design, and the gap list.
 - `docs/research/tiered-authority-options.md`: what exists on Chia for delegated authority.

@@ -29,7 +29,8 @@ Python 3.14, chia-blockchain 2.7.6, clvm_tools_rs 0.4.0. Test keys and funding a
 ## Status
 Done in the simulator: bilateral baseline, multilateral payments, forgery-resistant membership, m-of-n governance,
 pre-authorized controlled spends, credit-limit changes, pre-signed payment halves, cost measurement.
-Open: inter-community settlement, DataLayer records, Komunitin adapter, audit. Details and limits: docs/overview.md.
+Also done: gateway-based inter-community trades, owner-signed tighten/close, batch tooling, self-authenticating records, a chain indexer.
+Open: the voucher CAT, real DataLayer publication, the Komunitin adapter service and TypeScript client, audit. Details and limits: docs/overview.md.
 
 ## License
 GNU Affero General Public License v3.0 only (`AGPL-3.0-only`), the same license Komunitin uses. See `LICENSE`.
