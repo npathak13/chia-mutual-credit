@@ -25,7 +25,7 @@ I used to work at Chia Network, so I know the technology. I do not work there no
 
 I directed the design. I told the AI which Chia primitives to use and how to solve each problem. The AI wrote the code and the documents, and it ran the code in the Chia simulator. Then I audited the code. I also checked the code and the results myself.
 
-Every statement of fact in this README has a test or a source link. The README also lists what is not tested. No independent person has audited the code. AI output can copy material from its training data. I did not scan for this. I am responsible for what is published here.
+Every statement of fact in this README has a test or a source link. The README also lists what is not tested. No independent person has audited the code. 
 
 ## The idea in one example
 
